@@ -3326,7 +3326,7 @@ func (m *UI) handleSelectModel(msg dialog.ActionSelectModel) tea.Cmd {
 	if err := saveModelPick(m.com.Workspace, sessionID, msg.ModelType, msg.Model); err != nil {
 		cmds = append(cmds, util.ReportError(err))
 	} else {
-		if msg.ModelType == config.SelectedModelTypeLarge {
+		if msg.ModelType == config.SelectedModelTypeLarge || msg.ApplyBoth {
 			// The plan's limits belong to the model in use, so drop the
 			// previous provider's figures at once and read the new
 			// provider's rather than letting them sit until the next poll.
@@ -3340,7 +3340,14 @@ func (m *UI) handleSelectModel(msg dialog.ActionSelectModel) tea.Cmd {
 			// re-render of the transcript on every selection.
 			m.applyThemeForProvider(providerID)
 		}
-		if _, ok := cfg.Models[config.SelectedModelTypeSmall]; !ok {
+		if msg.ApplyBoth {
+			// Shift+confirm applies the chosen model to both task
+			// sizes, so the small model no longer falls back to a
+			// provider default.
+			if err := m.com.Workspace.UpdatePreferredModel(config.ScopeGlobal, config.SelectedModelTypeSmall, msg.Model); err != nil {
+				cmds = append(cmds, util.ReportError(err))
+			}
+		} else if _, ok := cfg.Models[config.SelectedModelTypeSmall]; !ok {
 			// Ensure small model is set is unset.
 			smallModel := m.com.Workspace.GetDefaultSmallModel(providerID)
 			if err := m.com.Workspace.UpdatePreferredModel(config.ScopeGlobal, config.SelectedModelTypeSmall, smallModel); err != nil {
@@ -3363,6 +3370,9 @@ func (m *UI) handleSelectModel(msg dialog.ActionSelectModel) tea.Cmd {
 			modelName = catwalkModel.Name
 		}
 		modelMsg := fmt.Sprintf("%s model changed to %s%s", modelType, modelName, note)
+		if msg.ApplyBoth {
+			modelMsg = fmt.Sprintf("Large and small models changed to %s%s", modelName, note)
+		}
 
 		return util.NewInfoMsg(modelMsg)
 	}))

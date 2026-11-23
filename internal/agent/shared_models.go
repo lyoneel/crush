@@ -129,6 +129,9 @@ func (c *coordinator) slotModel(slot config.SelectedModelType, subAgent bool) (M
 	if !ok {
 		return Model{}, fmt.Errorf("%s %w", slot, errModelNotSelected)
 	}
+	// Fork: selection hooks may adjust what the slot runs with (see
+	// config.RegisterSelectionHook); without any the selection is as is.
+	sel = c.cfg.Config().EffectiveSelection(slot, sel)
 	return c.selectionModel(sel, subAgent)
 }
 

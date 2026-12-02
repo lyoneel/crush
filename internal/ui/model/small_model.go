@@ -75,7 +75,7 @@ func (m *UI) sessionContextInfo(model *workspace.AgentModel) *common.ModelContex
 
 // modelInfoStack renders the main model with its inline effort and
 // context usage/cost, the small model in the same format on the line
-// below, then the credits balance and plan limits. With the sidebar
+// below, with the credits balance and plan limits above both. With the sidebar
 // layout the context and cost summary moves below the small model; the
 // other layouts keep it attached to the main model line.
 func (m *UI) modelInfoStack(width int, sidebarLayout bool) string {
@@ -83,7 +83,13 @@ func (m *UI) modelInfoStack(width int, sidebarLayout bool) string {
 	small := m.selectedSmallModel()
 
 	var blocks []string
+	// The balance and plan limits lead the stack, right below the folder
+	// line where the eye starts, in every layout.
 	if large != nil {
+		if quota := m.quotaLines(); len(quota) > 0 {
+			blocks = append(blocks, quota[1:]...)
+			blocks = append(blocks, "")
+		}
 		blocks = append(blocks, m.modelInfoLine(width, large, !sidebarLayout, false))
 	}
 	if small != nil {
@@ -92,7 +98,6 @@ func (m *UI) modelInfoStack(width int, sidebarLayout bool) string {
 	if sidebarLayout && large != nil && m.session != nil {
 		blocks = append(blocks, common.ModelContextSummary(m.com.Styles, *m.sessionContextInfo(large)))
 	}
-	blocks = append(blocks, m.quotaLines()...)
 	return lipgloss.JoinVertical(lipgloss.Left, blocks...)
 }
 

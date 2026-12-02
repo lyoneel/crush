@@ -2,6 +2,7 @@ package model
 
 import (
 	"github.com/charmbracelet/crush/internal/agent/tools/mcp"
+	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/fork"
 	"github.com/charmbracelet/crush/internal/lsp"
 	"github.com/charmbracelet/crush/internal/workspace"
@@ -12,7 +13,16 @@ import (
 // only while the compact sidebar toggle is on. The landing view and the
 // compact details always keep the full picture.
 func (m *UI) minimalistSidebar(isSection bool) bool {
-	return isSection && fork.IsSidebarMinimalism(m.com.Config())
+	if !isSection {
+		return false
+	}
+	// Layout and tests render without a workspace; the flag then reads
+	// its default.
+	var cfg *config.Config
+	if m.com != nil && m.com.Workspace != nil {
+		cfg = m.com.Config()
+	}
+	return fork.IsSidebarMinimalism(cfg)
 }
 
 // lspEverActive reports whether an LSP counts as activated for the

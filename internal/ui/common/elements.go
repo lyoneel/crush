@@ -9,8 +9,10 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"charm.land/x/nerdfont"
+	"github.com/charmbracelet/crush/internal/agent/hyper"
 	"github.com/charmbracelet/crush/internal/home"
 	"github.com/charmbracelet/crush/internal/ui/styles"
+	"github.com/charmbracelet/crush/internal/usage"
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
@@ -40,9 +42,9 @@ func PrettyPathWithBranch(t *styles.Styles, path, branch string, width int) stri
 func PrettyPathInline(t *styles.Styles, path, branch string, width int) string {
 	formatted := home.Short(path)
 	if branch != "" {
-		combined := branch + " " + formatted
-		formatted = ansi.Truncate(combined, width, "…")
+		formatted = branch + " " + formatted
 	}
+	formatted = ansi.Truncate(formatted, width, "…")
 	return t.Sidebar.WorkingDir.Width(width).Render(formatted)
 }
 
@@ -63,75 +65,64 @@ type ModelContextInfo struct {
 }
 
 // ModelInfo renders model information including name, provider, reasoning
-// settings, and optional context usage/cost. The effort or thinking
-// state rides inline after the model name in braces and the provider
-// follows in brackets. smallModel renders the icon in the subdued small
-// model style. Callers pass hyperCredits only when the balance should
-// show (see Common.ShowCredits).
-func ModelInfo(t *styles.Styles, modelName, providerName, reasoningInfo string, context *ModelContextInfo, width int, hyperCredits *int, smallModel bool) string {
-	iconStyle := t.ModelInfo.Icon
-	if smallModel {
-		iconStyle = t.ModelInfo.SmallIcon
-	}
-	modelIcon := iconStyle.Render(styles.ModelIcon)
-	modelName = t.ModelInfo.Name.Render(modelName)
+// settings, and optional context usage/cost.
+func ModelInfo(t *styles.Styles, modelName, providerName, reasoningInfo string, context *ModelContextInfo, width int, hyperCredits *int, usageMeters []usage.Meter) string {
+	modelIcon := t.ModelInfo.Icon.Render(styles.ModelIcon)
+	modelName = t.ModelInfo.Name.Render(ansi.Truncate(modelName, max(0, width-lipgloss.Width(modelIcon)-1), "…"))
 
-	modelLine := modelIcon + " " + modelName
-	if reasoningInfo != "" {
-		modelLine += " " + t.ModelInfo.Reasoning.UnsetPadding().Render("{"+reasoningInfo+"}")
-	}
-
-	providerPart := ""
+	// Build first line with model name and optionally provider on the same line
+	var firstLine string
 	if providerName != "" {
-		providerPart = t.ModelInfo.Provider.Render("[" + providerName + "]")
-	}
+		providerInfo := t.ModelInfo.Provider.Render(fmt.Sprintf("via %s", providerName))
+		modelWithProvider := fmt.Sprintf("%s %s %s", modelIcon, modelName, providerInfo)
 
-	// Keep the provider on the model line when it fits; otherwise it
-	// moves to its own line below.
-	firstLine := modelLine
-	providerFits := false
-	if providerPart != "" {
-		if withProvider := modelLine + " " + providerPart; lipgloss.Width(withProvider) <= width {
-			firstLine = withProvider
-			providerFits = true
+		// Check if it fits on one line
+		if lipgloss.Width(modelWithProvider) <= width {
+			firstLine = modelWithProvider
+		} else {
+			// If it doesn't fit, put provider on next line
+			firstLine = fmt.Sprintf("%s %s", modelIcon, modelName)
 		}
+	} else {
+		firstLine = fmt.Sprintf("%s %s", modelIcon, modelName)
 	}
 
 	parts := []string{firstLine}
-	if providerPart != "" && !providerFits {
-		parts = append(parts, t.ModelInfo.ProviderFallback.Render(providerPart))
+
+	// If provider didn't fit on first line, add it as second line
+	if providerName != "" && !strings.Contains(firstLine, "via") {
+		providerInfo := fmt.Sprintf("via %s", providerName)
+		parts = append(parts, t.ModelInfo.ProviderFallback.Render(providerInfo))
+	}
+
+	if reasoningInfo != "" {
+		parts = append(parts, t.ModelInfo.Reasoning.Render(reasoningInfo))
 	}
 
 	if context != nil {
-		parts = append(parts, ModelContextSummary(t, *context))
+		formattedInfo := formatTokensAndCost(t, context.ContextUsed, context.ModelContext, context.Cost, context.EstimatedUsage)
+		parts = append(parts, lipgloss.NewStyle().PaddingLeft(2).Render(formattedInfo))
 	}
 
-	if hyperCredits != nil {
-		parts = append(parts, "", HypercreditBalance(t, *hyperCredits))
+	if providerName == hyper.DisplayName && hyperCredits != nil {
+		hcInfo := t.ModelInfo.HypercreditIcon.Render(styles.HypercreditIcon)
+		hcInfo += " "
+		hcInfo += t.ModelInfo.HypercreditText.Render(fmt.Sprintf("%s Hypercredits", FormatCredits(*hyperCredits)))
+		parts = append(parts, "", hcInfo)
+	}
+
+	// One line per limit the model in use draws from, spelled out with the
+	// refill time, since the sidebar has the room the header does not.
+	for _, meter := range usageMeters {
+		info := t.ModelInfo.HypercreditIcon.Render(styles.HypercreditIcon)
+		info += " "
+		info += t.ModelInfo.HypercreditText.Render(meter.Summary())
+		parts = append(parts, "", info)
 	}
 
 	return lipgloss.NewStyle().Width(width).Render(
 		lipgloss.JoinVertical(lipgloss.Left, parts...),
 	)
-}
-
-// ModelContextSummary renders the context and cost summary line in the
-// model info style, indented to align with the model lines. Callers
-// that stack several model blocks use it to place the summary below
-// them.
-func ModelContextSummary(t *styles.Styles, info ModelContextInfo) string {
-	formattedInfo := formatTokensAndCost(t, info.ContextUsed, info.ModelContext, info.Cost, info.EstimatedUsage)
-	return lipgloss.NewStyle().PaddingLeft(2).Render(formattedInfo)
-}
-
-// HypercreditBalance renders the hypercredit balance line in the model
-// info style, so callers that stack several model blocks can place it
-// on its own.
-func HypercreditBalance(t *styles.Styles, credits int) string {
-	hcInfo := t.ModelInfo.HypercreditIcon.Render(styles.HypercreditIcon)
-	hcInfo += " "
-	hcInfo += t.ModelInfo.HypercreditText.Render(fmt.Sprintf("%s Hypercredits", FormatCredits(credits)))
-	return hcInfo
 }
 
 // formatTokensAndCost formats token usage and cost with appropriate units
@@ -218,15 +209,32 @@ func Status(t *styles.Styles, opts StatusOpts, width int) string {
 	titleColor := cmp.Or(opts.TitleColor, t.Resource.DefaultTitleFg)
 	descriptionColor := cmp.Or(opts.DescriptionColor, t.Resource.DefaultDescFg)
 
+	// The title gets first claim on the row after the icon and any extra
+	// content; truncating it keeps long names from wrapping inside narrow
+	// columns. Extra content that cannot fit beside a title is dropped.
+	iconWidth := 0
+	if icon != "" {
+		iconWidth = lipgloss.Width(icon) + 1
+	}
+	extra := opts.ExtraContent
+	extraContentWidth := 0
+	if extra != "" {
+		extraContentWidth = lipgloss.Width(extra) + 1
+		if width-iconWidth-extraContentWidth < 2 {
+			extra, extraContentWidth = "", 0
+		}
+	}
+	title = ansi.Truncate(title, max(0, width-iconWidth-extraContentWidth), "…")
 	title = t.Resource.RowTitleBase.Foreground(titleColor).Render(title)
 
 	if description != "" {
-		extraContentWidth := lipgloss.Width(opts.ExtraContent)
-		if extraContentWidth > 0 {
-			extraContentWidth += 1
+		descWidth := width - iconWidth - lipgloss.Width(title) - 1 - extraContentWidth
+		if descWidth < 2 {
+			description = ""
+		} else {
+			description = ansi.Truncate(description, descWidth, "…")
+			description = t.Resource.RowDescBase.Foreground(descriptionColor).Render(description)
 		}
-		description = ansi.Truncate(description, width-lipgloss.Width(icon)-lipgloss.Width(title)-2-extraContentWidth, "…")
-		description = t.Resource.RowDescBase.Foreground(descriptionColor).Render(description)
 	}
 
 	var content []string
@@ -237,8 +245,8 @@ func Status(t *styles.Styles, opts StatusOpts, width int) string {
 	if description != "" {
 		content = append(content, description)
 	}
-	if opts.ExtraContent != "" {
-		content = append(content, opts.ExtraContent)
+	if extra != "" {
+		content = append(content, extra)
 	}
 
 	return strings.Join(content, " ")

@@ -90,6 +90,15 @@ func (l *List) SetSize(width, height int) {
 	l.height = height
 }
 
+// KeepScrollPosition runs fn, an in-place change the user made such as
+// expanding an item, without anchoring the rows below the first item.
+func (l *List) KeepScrollPosition(fn func()) {
+	idx, line := l.offsetIdx, l.offsetLine
+	fn()
+	l.itemHeight(idx)
+	l.offsetIdx, l.offsetLine = idx, line
+}
+
 // SetGap sets the gap between items.
 func (l *List) SetGap(gap int) {
 	l.gap = gap
@@ -97,25 +106,6 @@ func (l *List) SetGap(gap int) {
 
 // Gap returns the gap between items.
 func (l *List) Gap() int {
-	return l.gap
-}
-
-// gapBetween returns the effective gap between the items at idx and next.
-// It drops the configured gap when both items implement [NoGapItem] and
-// report NoGap; every other pair keeps the configured value. Pairs out of
-// range keep the configured gap so trailing-gap behavior is unchanged.
-func (l *List) gapBetween(idx, next int) int {
-	if l.gap <= 0 {
-		return l.gap
-	}
-	if idx < 0 || next < 0 || idx >= len(l.items) || next >= len(l.items) {
-		return l.gap
-	}
-	cur, curOk := l.items[idx].(NoGapItem)
-	nxt, nxtOk := l.items[next].(NoGapItem)
-	if curOk && nxtOk && cur.NoGap() && nxt.NoGap() {
-		return 0
-	}
 	return l.gap
 }
 
@@ -137,8 +127,8 @@ func (l *List) AtBottom() bool {
 			return false
 		}
 		itemHeight := l.itemHeight(idx)
-		if idx > l.offsetIdx {
-			itemHeight += l.gapBetween(idx-1, idx)
+		if l.gap > 0 && idx > l.offsetIdx {
+			itemHeight += l.gap
 		}
 		totalHeight += itemHeight
 	}
@@ -176,8 +166,8 @@ func (l *List) TotalHeight() int {
 	total := 0
 	for idx := range l.items {
 		total += l.itemHeight(idx)
-		if idx < len(l.items)-1 {
-			total += l.gapBetween(idx, idx+1)
+		if l.gap > 0 && idx < len(l.items)-1 {
+			total += l.gap
 		}
 	}
 	l.totalHeightCache = total
@@ -211,8 +201,8 @@ func (l *List) Overflows(height int) bool {
 	total := 0
 	for idx := len(l.items) - 1; idx >= 0; idx-- {
 		total += l.itemHeight(idx)
-		if idx < len(l.items)-1 {
-			total += l.gapBetween(idx, idx+1)
+		if l.gap > 0 && idx < len(l.items)-1 {
+			total += l.gap
 		}
 		if total > height {
 			return true
@@ -248,8 +238,8 @@ func (l *List) Offset() int {
 	offset := 0
 	for idx := 0; idx < l.offsetIdx; idx++ {
 		offset += l.itemHeight(idx)
-		if idx < len(l.items)-1 {
-			offset += l.gapBetween(idx, idx+1)
+		if l.gap > 0 && idx < len(l.items)-1 {
+			offset += l.gap
 		}
 	}
 	offset += l.offsetLine
@@ -263,8 +253,8 @@ func (l *List) lastOffsetItem() (int, int, int) {
 	var idx int
 	for idx = len(l.items) - 1; idx >= 0; idx-- {
 		itemHeight := l.itemHeight(idx)
-		if idx < len(l.items)-1 {
-			itemHeight += l.gapBetween(idx, idx+1)
+		if l.gap > 0 && idx < len(l.items)-1 {
+			itemHeight += l.gap
 		}
 		totalHeight += itemHeight
 		if totalHeight > l.height {
@@ -287,9 +277,30 @@ func (l *List) itemHeight(idx int) int {
 		return 0
 	}
 	if entry == nil {
+		if h, ok := l.stableHeight(idx); ok {
+			return h
+		}
 		entry = l.render(idx, item)
 	}
 	return entry.height
+}
+
+// stableHeight returns the cached height of the item at idx when only its
+// version is out of date and the item reports that version bumps keep its
+// height (see [HeightStable]). The entry keeps its old version, so the
+// item still re-renders when drawn, and that render corrects the height
+// should it have changed after all.
+func (l *List) stableHeight(idx int) (int, bool) {
+	rawItem := l.items[idx]
+	hs, ok := rawItem.(HeightStable)
+	if !ok || !hs.HeightStable() {
+		return 0, false
+	}
+	entry := l.cache[rawItem]
+	if entry == nil || entry.width != l.width {
+		return 0, false
+	}
+	return entry.height, true
 }
 
 // drawEntry returns a current, drawable entry for the given index,
@@ -344,11 +355,23 @@ func (l *List) render(idx int, item Item) *listCacheEntry {
 	}
 	if entry.height != len(lines) {
 		l.totalHeightValid = false
+		// A partly scrolled-out first item grows into the offset, so the
+		// rows below it stay where the user is reading.
+		if idx == l.offsetIdx && l.offsetLine > 0 && l.rowsBelowVisible(entry.height) {
+			l.offsetLine = max(0, l.offsetLine+len(lines)-entry.height)
+		}
 	}
 	// The version is read after Render so a bump Render itself causes is
 	// not mistaken for a later mutation.
 	*entry = listCacheEntry{width: l.width, version: rawItem.Version(), height: len(lines), lines: lines}
 	return entry
+}
+
+// rowsBelowVisible reports whether a later item shows under a first item
+// that was firstHeight lines tall.
+func (l *List) rowsBelowVisible(firstHeight int) bool {
+	return firstHeight > 0 && l.offsetIdx < len(l.items)-1 &&
+		firstHeight-l.offsetLine+max(l.gap, 0) < l.height
 }
 
 // invalidateAll drops every cache entry. Called on width changes.
@@ -460,8 +483,8 @@ func (l *List) ScrollBy(lines int) {
 		currentHeight := l.itemHeight(l.offsetIdx)
 		for l.offsetLine >= currentHeight {
 			l.offsetLine -= currentHeight
-			if g := l.gapBetween(l.offsetIdx, l.offsetIdx+1); g > 0 {
-				l.offsetLine = max(0, l.offsetLine-g)
+			if l.gap > 0 {
+				l.offsetLine = max(0, l.offsetLine-l.gap)
 			}
 
 			// Move to next item
@@ -491,7 +514,10 @@ func (l *List) ScrollBy(lines int) {
 				l.ScrollToTop()
 				break
 			}
-			totalHeight := l.itemHeight(l.offsetIdx) + l.gapBetween(l.offsetIdx, l.offsetIdx+1)
+			totalHeight := l.itemHeight(l.offsetIdx)
+			if l.gap > 0 {
+				totalHeight += l.gap
+			}
 			l.offsetLine += totalHeight
 		}
 	}
@@ -509,7 +535,10 @@ func (l *List) VisibleItemIndices() (startIdx, endIdx int) {
 	visibleHeight := -l.offsetLine
 
 	for currentIdx < len(l.items) {
-		visibleHeight += l.itemHeight(currentIdx) + l.gapBetween(currentIdx, currentIdx+1)
+		visibleHeight += l.itemHeight(currentIdx)
+		if l.gap > 0 {
+			visibleHeight += l.gap
+		}
 
 		if visibleHeight >= l.height {
 			break
@@ -566,6 +595,7 @@ func (l *List) Render() string {
 // renderWindow collects at most budget lines starting at the scroll offset.
 func (l *List) renderWindow(budget int) []string {
 	lines := make([]string, 0, budget)
+	l.drawEntry(l.offsetIdx) // May anchor offsetLine, so draw before reading it.
 	currentIdx := l.offsetIdx
 	currentOffset := l.offsetLine
 
@@ -581,7 +611,6 @@ func (l *List) renderWindow(budget int) []string {
 		}
 		itemLines := entry.lines
 		itemHeight := len(itemLines)
-		nextGap := l.gapBetween(currentIdx, currentIdx+1)
 
 		if currentOffset >= 0 && currentOffset < itemHeight {
 			// Append only the visible slice that fits in the
@@ -598,8 +627,8 @@ func (l *List) renderWindow(budget int) []string {
 			// Gap rows after the item, capped to the
 			// remaining budget so a 30k-line item with a
 			// trailing gap can't push past the viewport.
-			if nextGap > 0 {
-				gapBudget := min(budget-len(lines), nextGap)
+			if l.gap > 0 {
+				gapBudget := min(budget-len(lines), l.gap)
 				for range gapBudget {
 					lines = append(lines, "")
 				}
@@ -607,7 +636,7 @@ func (l *List) renderWindow(budget int) []string {
 		} else {
 			// offsetLine starts inside the gap.
 			gapOffset := currentOffset - itemHeight
-			gapRemaining := nextGap - gapOffset
+			gapRemaining := l.gap - gapOffset
 			if gapRemaining > 0 {
 				gapBudget := min(budget-len(lines), gapRemaining)
 				for range gapBudget {
@@ -751,8 +780,8 @@ func (l *List) ScrollToSelected() {
 		var totalHeight int
 		for i := l.selectedIdx; i >= 0; i-- {
 			totalHeight += l.itemHeight(i)
-			if i < l.selectedIdx {
-				totalHeight += l.gapBetween(i, i+1)
+			if l.gap > 0 && i < l.selectedIdx {
+				totalHeight += l.gap
 			}
 			if totalHeight >= l.height {
 				l.offsetIdx = i
@@ -947,7 +976,10 @@ func (l *List) findItemAtY(_, y int) (itemIdx int, itemY int) {
 		}
 
 		// Move to next item
-		currentLine = itemEndLine + l.gapBetween(currentIdx, currentIdx+1)
+		currentLine = itemEndLine
+		if l.gap > 0 {
+			currentLine += l.gap
+		}
 		currentIdx++
 	}
 

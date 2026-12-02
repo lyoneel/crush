@@ -1,193 +1,5 @@
 # Crush
 
-A personal fork of [Crush](https://github.com/charmbracelet/crush).
-It does not replace or deviate from the original project; I use it
-for my own needs, and I test changes to the program here. The fork
-adds features on top of upstream Crush; the upstream README below
-stays untouched.
-
-> [!WARNING]
-> Do not use this fork in production. If you build it, use a custom
-> binary name, for example `crushly`.
-
-## How the fork's branches work
-
-- **`main`**: the default branch. It holds upstream
-  [charmbracelet/crush](https://github.com/charmbracelet/crush) plus
-  every fork feature, each merged as a single squashed commit
-- **`upstream-main`**: a clean 1:1 copy of upstream, with nothing
-  custom on it
-- **`base/ly-fork-plumbing`**: the shared infrastructure every other
-  fork branch builds on (flag store, command registry, credits
-  registry, version stamp)
-- **`toggle/ly-*`**: the on/off switches; a toggle can gate several
-  features, and features never depend on it
-- **`feat/ly-*`**: one branch per feature, each keeping its granular
-  commits
-- **`docs/ly-fork-docs`**: this README and [FORK.md](FORK.md)
-
-Each time upstream moves, `upstream-main` gets updated, every fork
-branch gets rebased onto it, and `main` is brought level with a sync
-merge followed by one squashed commit per branch. `main` never gets
-force-pushed, so existing clones keep working. [FORK.md](FORK.md)
-describes the branch hierarchy, the design rules and the full sync
-cycle in detail.
-
-> [!NOTE]
-> Because of these repeated syncs, the history of `main` gets busy
-> over time: a sync merge plus a fresh squashed commit per feature on
-> every upstream update. For clean upstream history, look at
-> `upstream-main`; for a single feature and its step-by-step commits,
-> look at its own branch.
-
-## Fork features
-
-Each feature carries a state tag:
-
-- **[stable]**: in daily use, tested through real sessions; breaking
-  changes are unlikely
-- **[beta]**: works end to end, exercised less; the shape may still
-  change
-- **[work-in-progress]**: usable but rough; expect changes
-
-Changes that become stable enough go to the
-[upstream project](https://github.com/charmbracelet/crush), and
-each upstream release gets merged here.
-
-| Feature | Branch | State | Description |
-|---------|--------|-------|-------------|
-| [Hypercredit balance for gateway-served Hyper models](#hypercredit-balance-for-gateway-served-hyper-models) | `feat/ly-hypercredit-gateway-gate` | [stable] | Balance on gateway-served models, not just the direct provider |
-| [Small model display](#small-model-display) | `feat/ly-small-model-display` | [stable] | The small task model below the main one on the initial screen and sidebar |
-| [Small model effort](#small-model-effort) | `feat/ly-small-model-effort` | [beta] | The small model forced to its lowest reasoning effort |
-| [MCP capability counts in the LSP count style](#mcp-capability-counts-in-the-lsp-count-style) | `feat/ly-mcp-capability-counts` | [stable] | Per-server capability counts, matching the LSP display |
-| [Select-both model binding](#select-both-model-binding) | `feat/ly-apply-both` | [stable] | One confirmation applies the model to both task sizes |
-| [Minimalist sidebar](#minimalist-sidebar) | `feat/ly-minimalist-sidebar` | [stable] | Disabled and never-activated resources out of the sidebar |
-| [Compact sidebar toggle](#compact-sidebar-toggle) | `toggle/ly-sidebar-minimalism` | [stable] | Command that switches the minimalist sidebar behaviors |
-| [Hypercredits visibility toggle](#hypercredits-visibility-toggle) | `toggle/ly-credits-display` | [stable] | Command to hide the balance and stop its fetches |
-| [Visually stable status bar](#visually-stable-status-bar) | `feat/ly-code-mode-banner` | [stable] | A badge in every mode; no status bar movement on change |
-| [Symbol key hints](#symbol-key-hints) | `feat/ly-symbol-key-hints` | [beta] | Keyboard-symbol hints with a toggle back to upstream spellings |
-| [Gateway discovery metadata](#gateway-discovery-metadata) | `feat/ly-gateway-discovery-metadata` | [beta] | Real context window and capabilities for discovered gateway models |
-| [Gapless list items](#gapless-list-items) | `feat/ly-list-nogap` | [work-in-progress] | List items that can render without the gap row between them |
-
-All of them sit on `base/ly-fork-plumbing`, which also stamps fork
-builds with a `-ly-<N>` version suffix.
-
-### Hypercredit balance for gateway-served Hyper models [stable]
-
-Upstream shows the balance only on the direct `hyper` provider; the
-fork also shows it for models served through a gateway under
-`Hyper/` model ids or `/hyper/` path segments (matched in any letter
-case).
-
-Users who reach Hyper models through a home gateway get the
-credits feature on every model the gateway serves; without this
-change it shows only on the direct provider.
-
-### Small model display [stable]
-
-The small task model now displays on the initial screen and in the
-sidebar, in the same format as the main model, right below it.
-Titles and sub-agent work ride on that model; the user sees which
-one handles them at a glance.
-
-### Small model effort [beta]
-
-The small model exists for small tasks, so the fork forces its
-reasoning effort down to the lowest level the model offers,
-whatever the UI selected. When the small model display is merged
-too, it shows the enforced level, not the selection. The two
-features are separate branches: either one works without the other.
-
-### MCP capability counts in the LSP count style [stable]
-
-MCP servers advertise capabilities (tools, prompts, resources), and
-a server carrying several of them used to spread the sidebar entry
-over multiple lines. Each server now shows a compact count in the
-same style as the LSP section, which keeps the entry to one line in
-most cases and makes the two resource sections visually consistent.
-
-### Select-both model binding [stable]
-
-Model selection shows the large and the small task model in the
-same dialog, and before the small model display existed the small
-model was easy to leave stale without noticing. If you run both
-task sizes on the same model, or you want to
-make sure that the small model is set, `shift+enter` applies the
-chosen model to both task sizes in one action instead of
-selecting, confirming, and re-selecting through the same dialog
-twice.
-
-### Minimalist sidebar [stable]
-
-While the compact sidebar toggle is on:
-
-- Disabled MCPs are not displayed.
-- LSPs that are disabled, or were never activated, are not displayed.
-
-This reduces the visual charge in the sidebar, and the resources
-that matter come back the moment they start working.
-
-NOTE: the main initial screen is untouched by this feature; only
-the sidebar is affected.
-
-### Compact sidebar toggle [stable]
-
-The `Toggle Compact Sidebar` command switches every minimalist
-sidebar behavior on or off at once. The choice persists across
-restarts (on by default) under `options.tui.fork.sidebar_minimalism`.
-
-### Hypercredits visibility toggle [stable]
-
-The hypercredits balance display can be enabled or disabled on
-demand via the `Toggle Hypercredits` command. Hidden, the balance
-stays out of every surface it renders in and the display-only
-balance fetches stop; the fetch is wanted in the sidebar but not
-always in the header. The choice persists across restarts (shown by
-default) under `options.tui.fork.show_credits`.
-
-### Visually stable status bar [stable]
-
-The status bar now carries a `CODE` badge in the standard mode,
-alongside the existing `PLAN` and `YOLO` badges, and the code mode
-gets its own banner colors.
-
-The real problem is movement: the shift does not happen between
-plan and yolo (both carry a badge) but on entering or leaving the
-standard mode, which had no badge, and the status bar text moved
-horizontally on every such transition. With a badge in every mode
-the bar keeps the same shape all the time, and that movement is gone.
-
-The "MODE" word is gone from all of them: the UI already offers a
-good amount of visual cues, and the word only occupied space that
-other status bar elements can use.
-
-### Symbol key hints [beta]
-
-Key hints render as keyboard symbols (`ctl+c`, `⇧+⏎`, `↕`), with
-platform-aware Alt on macOS. `/` > `Toggle Symbol Hints` switches
-back to the upstream spellings (persisted under
-`options.tui.fork.symbol_hints`, symbols by default). Symbols read
-faster once learned, while the canonical spellings match upstream
-documentation and muscle memory; each user switches per taste.
-
-### Gateway discovery metadata [beta]
-
-Model discovery used to discard the metadata block several gateways
-attach to their `/v1/models` entries, so models listed only through
-discovery lost their real context window and capabilities. The
-context window, output cap, reasoning support, pricing and display
-name now map onto the catalog.
-
-### Gapless list items [work-in-progress]
-
-Infrastructure for the transcript list: two adjacent items that both
-opt in render without the gap row between them, so a tight cluster
-of related items reads as one block. Nothing opts in yet.
-
-The rest of this README is the upstream README, unmodified.
-
----
-
 <p align="center">
     <a href="https://stuff.charm.sh/crush/charm-crush.png"><img width="450" alt="Charm Crush Logo" src="https://github.com/user-attachments/assets/cf8ca3ce-8b02-43f0-9d0f-5a331488da4b" /></a><br />
     <a href="https://github.com/charmbracelet/crush/releases"><img src="https://img.shields.io/github/release/charmbracelet/crush" alt="Latest Release"></a>
@@ -201,14 +13,20 @@ The rest of this README is the upstream README, unmodified.
 
 ## Features
 
-- **Multi-Model:** choose from a wide range of LLMs or add your own via OpenAI- or Anthropic-compatible APIs
+- **Multi-Model:** choose from a wide range of LLMs or add your own via OpenAI-
+  or Anthropic-compatible APIs
 - **Flexible:** switch LLMs mid-session while preserving context
 - **Session-Based:** maintain multiple work sessions and contexts per project
 - **LSP-Enhanced:** Crush uses LSPs for additional context, just like you do
 - **Extensible:** add capabilities via MCPs (`http`, `stdio`, and `sse`)
-- **Channel-Ready:** MCP servers can push real-time events into your session via [Claude Channels](https://code.claude.com/docs/en/channels-reference) — CI failures, webhooks, and more, acting on them without you typing a thing
-- **Works Everywhere:** first-class support in every terminal on macOS, Linux, Windows (PowerShell and WSL), Android, FreeBSD, OpenBSD, and NetBSD
-- **Industrial Grade:** built on the Charm ecosystem, powering 25k+ applications, from leading open source projects to business-critical infrastructure
+- **Channel-Ready:** MCP servers can push real-time events into your session via
+  [Claude Channels](https://code.claude.com/docs/en/channels-reference) — CI
+  failures, webhooks, and more, acting on them without you typing a thing
+- **Works Everywhere:** first-class support in every terminal on macOS, Linux,
+  Windows (PowerShell and WSL), Android, FreeBSD, OpenBSD, and NetBSD
+- **Industrial Grade:** built on the Charm ecosystem, powering 25k+
+  applications, from leading open source projects to business-critical
+  infrastructure
 
 ## Installation
 
@@ -245,7 +63,9 @@ scoop install crush
 <details>
 <summary><strong>Nix (NUR)</strong></summary>
 
-Crush is available via the official Charm [NUR](https://github.com/nix-community/NUR) in `nur.repos.charmbracelet.crush`, which is the most up-to-date way to get Crush in Nix.
+Crush is available via the official Charm
+[NUR](https://github.com/nix-community/NUR) in `nur.repos.charmbracelet.crush`,
+which is the most up-to-date way to get Crush in Nix.
 
 You can also try out Crush via the NUR with `nix-shell`:
 
@@ -260,8 +80,10 @@ nix-shell -p '(import <nur> { pkgs = import <nixpkgs> {}; }).repos.charmbracelet
 
 ### NixOS & Home Manager Module Usage via NUR
 
-Crush provides NixOS and Home Manager modules via NUR.
-You can use these modules directly in your flake by importing them from NUR. Since it auto detects whether it's a home manager or nixos context you can use the import the exact same way :)
+Crush provides NixOS and Home Manager modules via NUR. You can use these modules
+directly in your flake by importing them from NUR. Since it auto detects whether
+it's a home manager or nixos context you can use the import the exact same way
+:)
 
 ```nix
 {
@@ -345,7 +167,8 @@ sudo yum install crush
 Or, download it:
 
 - [Packages][releases] are available in Debian and RPM formats
-- [Binaries][releases] are available for Linux, macOS, Windows, FreeBSD, OpenBSD, and NetBSD
+- [Binaries][releases] are available for Linux, macOS, Windows, FreeBSD,
+  OpenBSD, and NetBSD
 
 [releases]: https://github.com/charmbracelet/crush/releases
 
@@ -355,34 +178,34 @@ Or just install it with Go:
 go install github.com/charmbracelet/crush@latest
 ```
 
-On illumos (OpenIndiana, OmniOS), the command above works as-is. Only native
-OS notifications are unavailable there; terminal-based notifications (OSC) and
-the terminal bell still work. On Oracle Solaris, add `-tags sqlite3_dotlk` so
-the local database uses dot-file locking:
+On illumos (OpenIndiana, OmniOS), the command above works as-is. Only native OS
+notifications are unavailable there; terminal-based notifications (OSC) and the
+terminal bell still work. On Oracle Solaris, add `-tags sqlite3_dotlk` so the
+local database uses dot-file locking:
 
 ```
 go install -tags sqlite3_dotlk github.com/charmbracelet/crush@latest
 ```
 
 > [!WARNING]
-> Productivity may increase when using Crush and you may find yourself nerd
-> sniped when first using the application. If the symptoms persist, join the
-> [Slack][slack] or [Discord][discord] and nerd snipe the rest of us.
+> Productivity may increase when using Crush and you may find
+> yourself nerd sniped when first using the application. If the symptoms
+> persist, join the [Slack][slack] or [Discord][discord] and nerd snipe the rest
+> of us.
 
 ## Getting Started
 
-The quickest way to get started is to choose a [Hyper][hyper] model from the 
+The quickest way to get started is to choose a [Hyper][hyper] model from the
 little model picker. Follow the steps to authenticate and you're ready to go.
 
 <p><a href="https://hyper.charm.land"><img width="340" height="200" alt="Charm Hyper" src="https://github.com/user-attachments/assets/50875289-7992-454d-9f14-9f790413fb5e" /></a></p>
 
-[Hyper][hyper], from Charm, is the official model provider for Crush. It’s 
-built  on open-weight models and is optimized for Crush, with an emphasis 
-on high-quality inference. There are subscription and prepaid options, including zero data retention 
-(ZDR). It's also GDPR compliant!
+[Hyper][hyper], from Charm, is the official model provider for Crush. It’s built
+on open-weight models and is optimized for Crush, with an emphasis on
+high-quality inference. There are subscription and prepaid options, including
+zero data retention (ZDR). It's also GDPR compliant!
 
 [More on Hyper][hyper].
-
 
 ## API Keys
 
@@ -432,23 +255,27 @@ Also note that Crush can support nearly any provider, including
 
 ### By the Way
 
-Is there a provider you’d like to see in Crush? Is there an existing model that needs an update?
+Is there a provider you’d like to see in Crush? Is there an existing model that
+needs an update?
 
-Crush’s default model listing is managed in [Catwalk](https://github.com/charmbracelet/catwalk), a community-supported, open source repository of Crush-compatible models, and you’re welcome to contribute.
+Crush’s default model listing is managed in
+[Catwalk](https://github.com/charmbracelet/catwalk), a community-supported, open
+source repository of Crush-compatible models, and you’re welcome to contribute.
 
 <a href="https://github.com/charmbracelet/catwalk"><img width="174" height="174" alt="Catwalk Badge" src="https://github.com/user-attachments/assets/95b49515-fe82-4409-b10d-5beb0873787d" /></a>
 
 ## Configuration
 
 > [!TIP]
-> Crush ships with a builtin skill for configuring itself. Most of the time
-> you can just tell what you want it to configure and it will get the job done.
+> Crush ships with a builtin skill for configuring itself. Most of the
+> time you can just tell what you want it to configure and it will get the job
+> done.
 
 Crush runs great with no configuration. That said, if you do need or want to
 customize Crush, you can, with a `crushrc`.
 
-A `crushrc` is just Bash with some Crush-specific builtins. It’s a lot like
-a `.bashrc`, just for your Crush. Because Crush has a native, built-in Bash
+A `crushrc` is just Bash with some Crush-specific builtins. It’s a lot like a
+`.bashrc`, just for your Crush. Because Crush has a native, built-in Bash
 interpreter, Bash-based config works identically across all platforms, including
 Windows.
 
@@ -476,8 +303,8 @@ mcp add github \
   --header Authorization "Bearer $(op read 'op://my-secret-key')"
 ```
 
-Configuration can be added either local to the project itself, or globally,
-with the following priority:
+Configuration can be added either local to the project itself, or globally, with
+the following priority:
 
 | Priority | Unix-like                 | Windows                               |
 | -------- | ------------------------- | ------------------------------------- |
@@ -485,12 +312,13 @@ with the following priority:
 | 2        | `./crushrc`               | `.\crushrc`                           |
 | 3        | `~/.config/crush/crushrc` | `%USERPROFILE%\.config\crush\crushrc` |
 
-(Crush respects the [XDG Base Directory Specification][xdg], so your paths
-may differ depending on your `XDG_CONFIG_HOME` value. Data directories such as
+(Crush respects the [XDG Base Directory Specification][xdg], so your paths may
+differ depending on your `XDG_CONFIG_HOME` value. Data directories such as
 `~/.local/share/crush` and `%LOCALAPPDATA%\crush` contain JSON state only; Crush
 does not execute a `crushrc` from them.)
 
-[xdg]: https://specifications.freedesktop.org/basedir-spec/basedir-spec-latest.html
+[xdg]:
+  https://specifications.freedesktop.org/basedir-spec/basedir-spec-latest.html
 
 What about the old JSON format? It’s still supported, but it should be
 considered deprecated. See: [the config docs](./docs/config/) for details.
@@ -517,16 +345,16 @@ $HOME/.local/share/crush/crush.json
 #### A note on security
 
 Both `crushrc` and `crush.json` are trusted code; `crushrc` runs in a full
-shell, and any `$(...)` in `crush.json` runs at load time. Don't launch Crush
-in a directory whose config you haven't reviewed, and don't randomly `source`
-files from the internet into your config.
+shell, and any `$(...)` in `crush.json` runs at load time. Don't launch Crush in
+a directory whose config you haven't reviewed, and don't randomly `source` files
+from the internet into your config.
 
 ### Environment Variables
 
 The top-level `env` field sets environment variables at startup, before
 providers are configured. This is useful for variables that affect provider
-authentication (e.g. the AWS SDK credential chain) without wrapping the
-`crush` command in a shell script or exporting them in your shell profile:
+authentication (e.g. the AWS SDK credential chain) without wrapping the `crush`
+command in a shell script or exporting them in your shell profile:
 
 ```json
 {
@@ -538,8 +366,8 @@ authentication (e.g. the AWS SDK credential chain) without wrapping the
 ```
 
 Values support the same `$VAR` and `$(command)` expansion as other config
-fields, so you can reference existing environment variables or shell out for
-a value.
+fields, so you can reference existing environment variables or shell out for a
+value.
 
 ### Themes
 
@@ -547,16 +375,16 @@ Crush ships with built-in color themes.
 
 #### Switching Themes
 
-Open the command palette with `ctrl+p`, select **Themes**, and browse the
-list. The UI previews each theme as you navigate, and pressing `enter`
-confirms the selection. Press `esc` to cancel and revert.
+Open the command palette with `ctrl+p`, select **Themes**, and browse the list.
+The UI previews each theme as you navigate, and pressing `enter` confirms the
+selection. Press `esc` to cancel and revert.
 
 #### Editing Themes
 
-Open **Themes**, highlight the theme to customize, and press `ctrl+e`.
-Changes preview live as you type. Press `enter` or `ctrl+s` to save, or `esc`
-to cancel and revert. User themes are stored globally in the Crush config
-directory under `themes/`.
+Open **Themes**, highlight the theme to customize, and press `ctrl+e`. Changes
+preview live as you type. Press `enter` or `ctrl+s` to save, or `esc` to cancel
+and revert. User themes are stored globally in the Crush config directory under
+`themes/`.
 
 You can also select a theme directly in your config with `active_theme`:
 
@@ -582,8 +410,7 @@ For example, `~/.config/crush/themes/my-theme.json`:
 }
 ```
 
-Select it by setting `active_theme` to `my-theme` or from the **Themes**
-dialog.
+Select it by setting `active_theme` to `my-theme` or from the **Themes** dialog.
 
 #### Built-In Themes
 
@@ -653,9 +480,9 @@ authorization-code flow instead of a static `Authorization` header. Set
 
 ##### Pre-registered clients
 
-Some servers (GitHub, Slack) don't support dynamic client registration.
-For those, register an OAuth app with the provider and supply the
-credentials directly. All values support shell expansion:
+Some servers (GitHub, Slack) don't support dynamic client registration. For
+those, register an OAuth app with the provider and supply the credentials
+directly. All values support shell expansion:
 
 ```json
 {
@@ -672,188 +499,29 @@ credentials directly. All values support shell expansion:
 }
 ```
 
-When `oauth_client_id` is set, Crush skips dynamic client registration
-and authenticates as the specified client. When omitted, Crush attempts
-dynamic registration automatically (works with Linear, Notion, and other
-servers that support RFC 7591).
+When `oauth_client_id` is set, Crush skips dynamic client registration and
+authenticates as the specified client. When omitted, Crush attempts dynamic
+registration automatically (works with Linear, Notion, and other servers that
+support RFC 7591).
 
 #### Sessionless servers
 
-Some HTTP MCP servers are sessionless — they never issue a
-`Mcp-Session-Id` and reject the `subscriptions/listen` stream Crush opens
-for list-changed notifications, which would otherwise break the
-connection. Crush auto-detects known sessionless servers (GitHub MCP,
-`api.githubcopilot.com/mcp`), so those need no extra configuration.
+Some HTTP MCP servers are sessionless — they never issue a `Mcp-Session-Id` and
+reject the `subscriptions/listen` stream Crush opens for list-changed
+notifications, which would otherwise break the connection. Crush auto-detects
+known sessionless servers (GitHub MCP, `api.githubcopilot.com/mcp`), so those
+need no extra configuration.
 
-For other sessionless servers, mark them explicitly with
-`"sessionless": true` (or `--sessionless true` in `crushrc`); set it to
-`false` to force the default behavior for an auto-detected URL. The
-tradeoff is that a sessionless server won't push live
-tool/prompt/resource list-changed notifications.
+For other sessionless servers, mark them explicitly with `"sessionless": true`
+(or `--sessionless true` in `crushrc`); set it to `false` to force the default
+behavior for an auto-detected URL. The tradeoff is that a sessionless server
+won't push live tool/prompt/resource list-changed notifications.
 
 #### Channels (experimental)
 
-An MCP server can also act as a **channel**: instead of only exposing tools it
-calls, it *pushes* events straight into your session so Crush reacts to things
-happening outside the terminal — a webhook, a CI failure, a chat message. See
-the [channels reference](https://code.claude.com/docs/en/channels-reference)
-for the protocol.
-
-A server becomes a channel by declaring the `claude/channel` capability in its
-`initialize` result (`capabilities.experimental["claude/channel"] = {}`) and
-emitting `notifications/claude/channel` events with a `content` body and an
-optional `meta` map. Crush injects each event into the active session as a
-`<channel>` element:
-
-```text
-<channel source="webhook" severity="high" run_id="1234">
-build failed on main: https://ci.example.com/run/1234
-</channel>
-```
-
-Listing a channel server in `mcp` is **not** enough to enable it — pushing is
-gated behind an explicit opt-in, so a server present in config stays silent
-until you ask for it. Opt in per launch with the `--channels` flag:
-
-```bash
-# Enable one or more configured MCP servers as channels for this session.
-crush --channels server:webhook
-crush --channels server:webhook --channels server:signal
-```
-
-Or persistently, with `channel_enabled` on the server's `mcp` entry — no CLI
-flag needed on each launch:
-
-```json
-{
-  "mcp": {
-    "webhook": {
-      "type": "http",
-      "url": "https://example.com/mcp",
-      "channel_enabled": true
-    },
-    "signal": {
-      "type": "stdio",
-      "command": "uv",
-      "args": [
-        "run",
-        "--directory",
-        "/path/to/signal-mcp",
-        "python",
-        "signal_mcp/main.py",
-        "--user-id",
-        "+15551234567",
-        "--channel"
-      ]
-    }
-  }
-}
-```
-
-In `crushrc`, use `--channel true`:
-
-```bash
-mcp add webhook --type http --url "https://example.com/mcp" --channel true
-```
-
-Once a server is opted in, a **Channels** section on the landing page and in
-the sidebar shows its state, and the **Channels** command lists every opted-in
-server along with channel-capable servers that are not enabled yet.
-
-The `source` attribute is always the (trusted) server name. Payloads are
-untrusted, server-initiated input: Crush validates their structure, caps the
-body and attribute sizes, restricts `meta` keys to identifiers
-(`[A-Za-z0-9_]`), escapes all content so a payload cannot break out of the
-`<channel>` element or forge attributes, and drops malformed payloads. A
-server that has not been opted in via `--channels` or `channel_enabled`, or
-that never declared the capability, cannot inject anything.
-
-Channel delivery works in the default in-process `crush` and against a shared
-`crush serve` backend. In-process, an event routes into the session you have
-open, or starts one if none is open, so it is never dropped. Against a
-`crush serve` backend the server routes each event exactly once — into the
-session an attached client is viewing (the most recently updated one when
-clients are viewing different sessions), otherwise into the workspace's most
-recent session, creating one only when none exists. That holds even with no
-clients connected, so a headless server still processes channel pushes;
-attached clients see the injected turn arrive through the normal event
-stream. Servers that are live channels are marked `channel` in the MCP list
-so you can confirm the opt-in took effect.
-
-**Two-way channels.** A channel can also be interactive. Because a channel is a
-regular MCP server, any tool it exposes (a `reply` tool, say) is available to
-the agent through the normal MCP tool path — nothing channel-specific is
-required. Declare `tools` in the server's capabilities, register the tool, and
-use the server's `instructions` string (injected into the system prompt) to
-tell Crush when to call it and which `<channel>` attribute to pass back (like a
-`chat_id`).
-
-For example, [Signal MCP](https://github.com/joestump/signal-mcp) lets Crush
-send and receive Signal messages through a
-[signal-cli](https://github.com/AsamK/signal-cli) daemon:
-
-1. **Start the daemon:** `signal-cli -a +15551234567 daemon --tcp 127.0.0.1:7583 --receive-mode on-start --no-receive-stdout`
-2. **Add to `crush.json`:** Use the example in the [MCPs](#mcps) section above.
-3. **Launch with channel:** `crush --channels server:signal`
-
-Incoming messages arrive as `<channel>` tags; use the `send_message_to_user` tool to reply.
-
-#### Channel reply routing
-
-By default a channel-originated turn only produces terminal output, so a
-person messaging you on Signal never sees the answer unless the model decides
-to call a send tool itself. Adding a `channel_reply` block to a channel
-server's MCP config makes the routing deterministic: when a turn that
-originated from that channel finishes without the model having replied through
-the channel, Crush sends the final assistant response back through the
-configured tool — to the sender for direct messages, or to the group for group
-messages.
-
-```json
-{
-  "mcp": {
-    "signal": {
-      "type": "stdio",
-      "command": "uv",
-      "args": ["run", "signal_mcp/main.py", "--operator", "+15551234567", "--channel"],
-      "channel_reply": {
-        "user": { "tool": "send_message_to_user", "target_param": "user_id" },
-        "group": { "tool": "send_message_to_group", "target_param": "group_id" },
-        "suppress_tools": ["send"]
-      }
-    }
-  }
-}
-```
-
-In `crushrc`, pass the same object to `--channel-reply`:
-
-```bash
-mcp add signal --command uv \
-  --args run --args signal_mcp/main.py --args --operator --args +15551234567 --args --channel \
-  --channel true \
-  --channel-reply '{
-    "user": {"tool": "send_message_to_user", "target_param": "user_id"},
-    "group": {"tool": "send_message_to_group", "target_param": "group_id"},
-    "suppress_tools": ["send"]
-  }'
-```
-
-How it routes:
-
-- **Group pushes** (meta carries `group`) go through the `group` route;
-  **direct pushes** (meta carries `sender`) go through the `user` route.
-  `target_meta` overrides which meta attribute supplies the target;
-  `message_param` (default `message`) names the tool argument that receives
-  the reply text.
-- If the model already called a route tool — or any tool listed in
-  `suppress_tools` — during the turn, the automatic reply is skipped, so
-  richer model-driven replies aren't duplicated.
-- Local (non-channel) turns and channels without a `channel_reply` block are
-  unaffected.
-
-The same shape works for any messaging channel (Discord, Slack, …): point the
-routes at that server's send tools and the matching meta attributes.
+MCP servers can also act as channels, pushing events like webhooks, CI
+failures, or chat messages straight into your session. For details, see
+[the channels guide](./docs/channels/).
 
 ### Hooks
 
@@ -862,37 +530,36 @@ Crush has preliminary support for hooks. For details, see
 
 ### Sharing a workspace across clients
 
-When Crush is run against a shared backend (for example two TUIs talking to
-the same `crush serve`), clients are grouped into **workspaces** keyed by
-their resolved `--cwd`. Two clients with the same `--cwd` join the same
-underlying workspace, so they share the session list, message history,
-permission queue, LSP, and MCP state.
+When Crush is run against a shared backend (for example two TUIs talking to the
+same `crush serve`), clients are grouped into **workspaces** keyed by their
+resolved `--cwd`. Two clients with the same `--cwd` join the same underlying
+workspace, so they share the session list, message history, permission queue,
+LSP, and MCP state.
 
 Joining is implicit: pointing a second client at the same working directory
-attaches it to the existing workspace. Each new invocation, however, starts
-in its own fresh session by default. To pick up the conversation another
-client already has open, use the session manager (the session picker) and
-select it. Sessions surface two signals there:
+attaches it to the existing workspace. Each new invocation, however, starts in
+its own fresh session by default. To pick up the conversation another client
+already has open, use the session manager (the session picker) and select it.
+Sessions surface two signals there:
 
 - `IsBusy` is set while an agent turn is in flight for that session.
 - `AttachedClients` reports how many clients are currently viewing it.
 
 A non-zero `AttachedClients` (often combined with `IsBusy`) is the cue that a
-session is "in progress" on another client and joining it will mirror that
-view live.
+session is "in progress" on another client and joining it will mirror that view
+live.
 
 The first client to create a workspace fixes its process-wide flags. In
-particular, `--yolo` and `--debug` follow a **first-wins** rule: later
-clients that arrive at the same `--cwd` with different values for those
-flags do not change the running workspace. A debug log line is emitted
-recording the mismatch, and the workspace keeps the flags it was created
-with.
+particular, `--yolo` and `--debug` follow a **first-wins** rule: later clients
+that arrive at the same `--cwd` with different values for those flags do not
+change the running workspace. A debug log line is emitted recording the
+mismatch, and the workspace keeps the flags it was created with.
 
-A workspace lives as long as at least one client has an SSE event stream
-open against it. When the last stream disconnects, the workspace is torn
-down. There is a short grace window right after `POST /v1/workspaces` so a
-client that has created the workspace but not yet opened its event stream
-does not get reaped before it can attach.
+A workspace lives as long as at least one client has an SSE event stream open
+against it. When the last stream disconnects, the workspace is torn down. There
+is a short grace window right after `POST /v1/workspaces` so a client that has
+created the workspace but not yet opened its event stream does not get reaped
+before it can attach.
 
 ### Global context files
 
@@ -963,8 +630,7 @@ You can also skip all permission prompts completely by running Crush with the
 ### Disabling Skills
 
 You can prevent Crush from using certain skills entirely. Disabled skills are
-hidden from the agent, including builtin skills and skills discovered from
-disk.
+hidden from the agent, including builtin skills and skills discovered from disk.
 
 ```bash
 option disable-skill crush-config
@@ -985,9 +651,20 @@ The global paths we looks for skills are:
 - `~/.agents/skills/`
 - `~/.claude/skills/`
 - On Windows, we _also_ look at
-  - `%LOCALAPPDATA%\agents\skills\` or `%USERPROFILE%\AppData\Local\agents\skills\`
-  - `%LOCALAPPDATA%\crush\skills\` or `%USERPROFILE%\AppData\Local\crush\skills\`
+  - `%LOCALAPPDATA%\agents\skills\` or
+    `%USERPROFILE%\AppData\Local\agents\skills\`
+  - `%LOCALAPPDATA%\crush\skills\` or
+    `%USERPROFILE%\AppData\Local\crush\skills\`
 - Additional paths configured via `options.skills_paths`
+
+To replace the default global paths (for example, to stop loading
+`~/.claude/skills`), list the ones you want with `option global-skill-path`:
+
+```bash
+option global-skill-path ~/.config/crush/skills
+```
+
+`$CRUSH_SKILLS_DIR` still takes priority when it is set.
 
 On top of that, we _also_ load skills in your project from the following
 relative paths:
@@ -1003,7 +680,8 @@ Or load directories of skills specifically in your config:
 option skill-path "$HOME/squid-skills" "./other-skills"
 ```
 
-You can get started with example skills from [anthropics/skills](https://github.com/anthropics/skills):
+You can get started with example skills from
+[anthropics/skills](https://github.com/anthropics/skills):
 
 ```bash
 # Unix
@@ -1024,8 +702,7 @@ mv _temp/skills/* . ; rm -r -force _temp
 #### User-Invocable Skills
 
 Skills can be made invocable as commands from the commands palette
-(<kbd>ctrl+p</kbd>). Add `user-invocable: true` to the skill's YAML
-frontmatter:
+(<kbd>ctrl+p</kbd>). Add `user-invocable: true` to the skill's YAML frontmatter:
 
 ```yaml
 ---
@@ -1035,14 +712,16 @@ user-invocable: true
 ---
 ```
 
-User-invocable skills appear in the commands palette with a `user:` or `project:` prefix:
+User-invocable skills appear in the commands palette with a `user:` or
+`project:` prefix:
 
 - Skills from global directories show as `user:skill-name`
 - Skills from project directories show as `project:skill-name`
 
 When invoked, the skill's instructions are loaded into the conversation context.
 
-To prevent the model from auto-triggering a skill (while still allowing user invocation), add `disable-model-invocation: true`:
+To prevent the model from auto-triggering a skill (while still allowing user
+invocation), add `disable-model-invocation: true`:
 
 ```yaml
 ---
@@ -1053,7 +732,8 @@ disable-model-invocation: true
 ---
 ```
 
-Skills with `disable-model-invocation` won't appear in the model's available skills list but can still be invoked manually by users.
+Skills with `disable-model-invocation` won't appear in the model's available
+skills list but can still be invoked manually by users.
 
 ### Desktop notifications
 
@@ -1071,10 +751,10 @@ supported.
 
 ### Initialization
 
-When you initialize a project, Crush analyzes your codebase and creates
-a context file that helps it work more effectively in future sessions. By
-default, this file is named `AGENTS.md`, but you can customize the name and
-location with the `initialize-as` option:
+When you initialize a project, Crush analyzes your codebase and creates a
+context file that helps it work more effectively in future sessions. By default,
+this file is named `AGENTS.md`, but you can customize the name and location with
+the `initialize-as` option:
 
 ```bash
 # crushrc
@@ -1098,7 +778,8 @@ option attribution-generated-with true
 
 - `trailer_style`: Controls the attribution trailer added to commit messages
   (default: `assisted-by`)
-  - `assisted-by`: Adds `Assisted-by: Crush:[ModelID]` as specified in [the convention](https://docs.kernel.org/process/coding-assistants.html#attribution)
+  - `assisted-by`: Adds `Assisted-by: Crush:[ModelID]` as specified in
+    [the convention](https://docs.kernel.org/process/coding-assistants.html#attribution)
   - `co-authored-by`: Adds `Co-Authored-By: Crush <crush@charm.land>`
   - `none`: No attribution trailer
 - `generated_with`: When true (default), adds `💘 Generated with Crush` line to
@@ -1110,11 +791,12 @@ Crush supports custom provider configurations for both OpenAI-compatible and
 Anthropic-compatible APIs.
 
 > [!NOTE]
-> The provider type describes the API format the provider speaks. Make sure
-> to choose the right one to ensure the best experience!
+> The provider type describes the API format the provider speaks. Make
+> sure to choose the right one to ensure the best experience!
 >
 > - `responses` should be used when proxying or routing requests through OpenAI.
-> - `completions` should be used when using non-OpenAI providers that have OpenAI-compatible APIs.
+> - `completions` should be used when using non-OpenAI providers that have
+>   OpenAI-compatible APIs.
 > - `messages` should be used for Anthropic-compatible APIs.
 >
 > Legacy values (`openai`, `openai-compat`, `anthropic`) are still accepted and
@@ -1163,9 +845,56 @@ model add custom-anthropic/claude-sonnet-4-20250514 \
   --price-cache-hit 0.3
 ```
 
+#### Plugins
+
+A plugin is a Bash script that adds providers or tools to Crush, using the
+same commands as a `crushrc`. Drop it into `~/.config/crush/plugins/` (or
+`.crush/plugins/` in a project) and Crush runs it on startup:
+
+```bash
+# ~/.config/crush/plugins/example.sh
+provider add example \
+  --type completions \
+  --base-url "https://api.example.com/v1" \
+  --api-key "$EXAMPLE_API_KEY"
+model add example/code-1 --name "Code 1"
+```
+
+Providers you sign in to work too. Declare the OAuth server with the
+`--oauth-*` flags and `crush login example` takes care of the rest, including
+refreshing tokens. Plugins can also report how much of a plan's quota is left,
+which `crush usage` and the sidebar show.
+
+Plugins can give the agent new tools too. Each tool is backed by a shell
+command, so the agent can talk to your issue tracker, an internal API, or any
+CLI you already use:
+
+```bash
+tool add jira_search \
+  --description "Search Jira issues with a JQL query" \
+  --param jql "The JQL query" --required jql \
+  --command 'jira issue list --jql "$jql"'
+```
+
+Plugins published on GitHub install with one command:
+
+```bash
+crush plugin install example/crush-plugins
+crush plugin update
+```
+
+> [!WARNING]
+> Plugins run as regular Bash with your permissions every time Crush starts.
+> Crush doesn't sandbox or review them, so only install plugins you trust and
+> read them first.
+
+See [docs/plugins](docs/plugins/README.md) for installing, writing, and
+publishing plugins.
+
 ### Amazon Bedrock
 
-Crush currently supports running Anthropic models through Bedrock, with caching disabled.
+Crush currently supports running Anthropic models through Bedrock, with caching
+disabled.
 
 A Bedrock provider appears once Crush can find AWS credentials. You can
 authenticate in one of two ways:
@@ -1174,16 +903,16 @@ authenticate in one of two ways:
 simplest option and never expires mid-session.
 
 **AWS credential chain (SSO, profiles, access keys).** Configure AWS the usual
-way with `aws configure` or `aws configure sso`. Crush picks up whatever the
-AWS SDK credential chain resolves, including `AWS_PROFILE`, `AWS_ACCESS_KEY_ID`
-/ `AWS_SECRET_ACCESS_KEY`, or an SSO session. To select a specific profile,
-set `AWS_PROFILE` in your shell (`AWS_PROFILE=myprofile crush`) or in the
-top-level [`env`](#environment-variables) config.
+way with `aws configure` or `aws configure sso`. Crush picks up whatever the AWS
+SDK credential chain resolves, including `AWS_PROFILE`, `AWS_ACCESS_KEY_ID` /
+`AWS_SECRET_ACCESS_KEY`, or an SSO session. To select a specific profile, set
+`AWS_PROFILE` in your shell (`AWS_PROFILE=myprofile crush`) or in the top-level
+[`env`](#environment-variables) config.
 
 If you authenticate via AWS SSO, your session expires periodically. Set
 `aws_auth_refresh` to a command that refreshes it. When Bedrock returns a
-credential error, Crush runs the command, then retries the request in place
-(no duplicate messages, no manual restart):
+credential error, Crush runs the command, then retries the request in place (no
+duplicate messages, no manual restart):
 
 ```json
 {
@@ -1202,11 +931,13 @@ credential error, Crush runs the command, then retries the request in place
 }
 ```
 
-- `aws_auth_refresh` — shell command run when AWS credentials expire (e.g. `aws sso login`)
+- `aws_auth_refresh` — shell command run when AWS credentials expire (e.g.
+  `aws sso login`)
 
 ### Vertex AI Platform
 
-Vertex AI will appear in the list of available providers when `VERTEXAI_PROJECT` and `VERTEXAI_LOCATION` are set. You will also need to be authenticated:
+Vertex AI will appear in the list of available providers when `VERTEXAI_PROJECT`
+and `VERTEXAI_LOCATION` are set. You will also need to be authenticated:
 
 ```bash
 $ gcloud auth application-default login
@@ -1232,10 +963,9 @@ model add vertexai/claude-sonnet-4@20250514 \
 
 ### Local Models
 
-Crush can auto-discovers models from local providers. Add a custom provider
-with `type` set to `llamacpp`, `omlx`, `lmstudio`, `litellm`, or `ollama`
-and leave out the models list. Crush will populate the model list
-automatically.
+Crush can auto-discovers models from local providers. Add a custom provider with
+`type` set to `llamacpp`, `omlx`, `lmstudio`, `litellm`, or `ollama` and leave
+out the models list. Crush will populate the model list automatically.
 
 ```bash
 # Piece of cake.
@@ -1256,9 +986,9 @@ provider add llamacpp \
 
 #### Manual Model Configuration
 
-You can still list models explicitly. User-defined models always take
-precedence over discovered ones, and any fields you set won't be overwritten
-by auto-discovery. Auto discovery will run if the model list is empty for any
+You can still list models explicitly. User-defined models always take precedence
+over discovered ones, and any fields you set won't be overwritten by
+auto-discovery. Auto discovery will run if the model list is empty for any
 `openai-compat` provider or if you pass `"discover_models": true` it will merge
 the found models with your hand configured ones.
 
@@ -1281,8 +1011,8 @@ your explicit model fields win on conflicts.
 
 ## Logging
 
-Sometimes you need to look at logs. Luckily, Crush logs all sorts of
-stuff. Logs are stored in `./.crush/logs/crush.log` relative to the project.
+Sometimes you need to look at logs. Luckily, Crush logs all sorts of stuff. Logs
+are stored in `./.crush/logs/crush.log` relative to the project.
 
 The CLI also contains some helper commands to make perusing recent logs easier:
 
@@ -1316,9 +1046,11 @@ updates your local configuration.
 
 ### Custom provider catalog
 
-You can also override [Catwalk](https://github.com/charmbracelet/catwalk) default URL (for testing, using a fork).
+You can also override [Catwalk](https://github.com/charmbracelet/catwalk)
+default URL (for testing, using a fork).
 
-You can do so by setting the `CATWALK_URL` environment variable. (e.g. `export CATWALK_URL=http://localhost:8000`)
+You can do so by setting the `CATWALK_URL` environment variable. (e.g.
+`export CATWALK_URL=http://localhost:8000`)
 
 ### Disabling automatic provider updates
 
@@ -1362,20 +1094,21 @@ crush update-providers --help
 
 ## Metrics
 
-Crush records pseudonymous usage metrics (tied to a device-specific hash),
-which maintainers rely on to inform development and support priorities. The
-metrics include solely usage metadata; prompts and responses are NEVER
-collected.
+Crush records pseudonymous usage metrics (tied to a device-specific hash), which
+maintainers rely on to inform development and support priorities. The metrics
+include solely usage metadata; prompts and responses are NEVER collected.
 
-Details on exactly what’s collected are in the source code ([here](https://github.com/charmbracelet/crush/tree/main/internal/event)
-and [here](https://github.com/charmbracelet/crush/blob/main/internal/llm/agent/event.go)).
+Details on exactly what’s collected are in the source code
+([here](https://github.com/charmbracelet/crush/tree/main/internal/event) and
+[here](https://github.com/charmbracelet/crush/blob/main/internal/llm/agent/event.go)).
 
-Also, when you use Crush with [Hyper][hyper], your Crush usage metrics may 
-be associated with your Hyper account to help us improve the service and
-diagnose issues. For more information, see [the Hyper Privacy Policy](https://hyper.charm.land/legal/privacy-policy).
+Also, when you use Crush with [Hyper][hyper], your Crush usage metrics may be
+associated with your Hyper account to help us improve the service and diagnose
+issues. For more information, see
+[the Hyper Privacy Policy](https://hyper.charm.land/legal/privacy-policy).
 
-Either way, you can opt out of metrics collection at any time by setting 
-the following  in your environment:
+Either way, you can opt out of metrics collection at any time by setting the
+following in your environment:
 
 ```bash
 export CRUSH_DISABLE_METRICS=1
@@ -1399,11 +1132,13 @@ Installing an extra tool might be needed on Unix-like environments.
 
 ## Contributing
 
-See the [contributing guide](https://github.com/charmbracelet/crush?tab=contributing-ov-file#contributing).
+See the
+[contributing guide](https://github.com/charmbracelet/crush?tab=contributing-ov-file#contributing).
 
 ## Whatcha think?
 
-We’d love to hear your thoughts on this project. Need help? We gotchu. You can find us on:
+We’d love to hear your thoughts on this project. Need help? We gotchu. You can
+find us on:
 
 - [Twitter](https://twitter.com/charmcli)
 - [Slack][slack]

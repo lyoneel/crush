@@ -294,10 +294,9 @@ type Styles struct {
 
 	// ModelInfo (model name, provider, reasoning, token/cost summary)
 	ModelInfo struct {
-		Icon                 lipgloss.Style // Main model icon (◇)
-		SmallIcon            lipgloss.Style // Small model icon (same glyph, subdued)
+		Icon                 lipgloss.Style // Model icon (◇)
 		Name                 lipgloss.Style // Model name text
-		Provider             lipgloss.Style // "[provider]" text
+		Provider             lipgloss.Style // "via <provider>" text
 		ProviderFallback     lipgloss.Style // Provider on its own second line
 		Reasoning            lipgloss.Style // Reasoning effort text
 		TokenCount           lipgloss.Style // "(42K)" token count
@@ -541,6 +540,9 @@ type Styles struct {
 		SSHMessage lipgloss.Style
 		// SSHKey styles the labeled account/key row shown under it.
 		SSHKey lipgloss.Style
+		// SSHKeyValue sets the value in that row (account, key path or
+		// host key fingerprint) apart from its label.
+		SSHKeyValue lipgloss.Style
 
 		List lipgloss.Style
 
@@ -643,7 +645,6 @@ type Styles struct {
 		Help lipgloss.Style
 
 		// Mode badges shown before the help hints.
-		ModeBadgeStd      lipgloss.Style
 		ModeBadgePlan     lipgloss.Style
 		ModeBadgeYolo     lipgloss.Style
 		ModeBadgeSysadmin lipgloss.Style

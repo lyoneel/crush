@@ -1,8 +1,6 @@
 package model
 
 import (
-	"cmp"
-	"fmt"
 	"image"
 	"strings"
 	"unsafe"
@@ -17,51 +15,10 @@ import (
 	"github.com/charmbracelet/ultraviolet/layout"
 )
 
-// modelInfo renders the current model information including reasoning
-// settings and context usage/cost for the sidebar.
+// modelInfo renders the model information. The fork stacks the small
+// model below the main one (see modelInfoStack).
 func (m *UI) modelInfo(width int) string {
-	model := m.selectedLargeModel()
-	reasoningInfo := ""
-	providerName := ""
-
-	// Layout measures the model info too, so it must not depend on a
-	// loaded config.
-	if cfg := m.com.Config(); model != nil && cfg != nil && cfg.Providers != nil {
-		// Get provider name first
-		providerConfig, ok := cfg.Providers.Get(model.ModelCfg.Provider)
-		if ok {
-			providerName = providerConfig.Name
-
-			// Only check reasoning if model can reason
-			if model.CatwalkCfg.CanReason() {
-				if len(model.CatwalkCfg.Reasoning.EffortLevels) == 0 {
-					if model.ModelCfg.Think {
-						reasoningInfo = "Thinking On"
-					} else {
-						reasoningInfo = "Thinking Off"
-					}
-				} else {
-					reasoningEffort := cmp.Or(model.ModelCfg.ReasoningEffort, model.CatwalkCfg.Reasoning.DefaultEffortLevel)
-					reasoningInfo = fmt.Sprintf("Reasoning %s", common.FormatReasoningEffort(reasoningEffort))
-				}
-			}
-		}
-	}
-
-	var modelContext *common.ModelContextInfo
-	if model != nil && m.session != nil {
-		modelContext = &common.ModelContextInfo{
-			ContextUsed:    m.session.CompletionTokens + m.session.PromptTokens,
-			Cost:           m.session.Cost,
-			ModelContext:   model.CatwalkCfg.ContextWindow,
-			EstimatedUsage: m.session.EstimatedUsage,
-		}
-	}
-	var modelName string
-	if model != nil {
-		modelName = model.CatwalkCfg.Name
-	}
-	return common.ModelInfo(m.com.Styles, modelName, providerName, reasoningInfo, modelContext, width, m.visibleCredits(), m.usageForCurrentModel())
+	return m.modelInfoStack(width, false)
 }
 
 // sidebarFilesKey identifies the inputs of a rendered sidebar files section.
@@ -152,7 +109,7 @@ func (m *UI) updateSidebarScrollState() {
 		"",
 		cwd,
 		"",
-		m.modelInfo(contentWidth),
+		m.modelInfoStack(contentWidth, true),
 		"",
 	}
 	subAgents := m.subAgentStatuses()

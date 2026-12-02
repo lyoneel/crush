@@ -3343,8 +3343,10 @@ func (m *UI) handleSelectModel(msg dialog.ActionSelectModel) tea.Cmd {
 		if msg.ApplyBoth {
 			// Shift+confirm applies the chosen model to both task
 			// sizes, so the small model no longer falls back to a
-			// provider default.
-			if err := m.com.Workspace.UpdatePreferredModel(config.ScopeGlobal, config.SelectedModelTypeSmall, msg.Model); err != nil {
+			// provider default. From the small tab the large model
+			// follows too, switching the current session like any
+			// large pick.
+			if err := m.applyBothOtherSlot(msg, isOnboarding); err != nil {
 				cmds = append(cmds, util.ReportError(err))
 			}
 		} else if _, ok := cfg.Models[config.SelectedModelTypeSmall]; !ok {

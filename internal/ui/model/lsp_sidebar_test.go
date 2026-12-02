@@ -1,6 +1,7 @@
 package model
 
 import (
+	"image"
 	"testing"
 	"time"
 
@@ -104,15 +105,14 @@ func TestSidebarContentRendersFilteredSections(t *testing.T) {
 		"webhook": {Name: "webhook", State: mcp.StateDisabled},
 	}
 
+	// Give the sidebar real room: the test UI has no layout, and a zero
+	// width renders every section as an ellipsis.
+	m.layout.sidebar = image.Rect(0, 0, 40, 60)
 	m.updateSidebarScrollState()
 
-	// The sidebar renders one character per line at width 7 (the test UI's
-	// narrow default), so full words never appear contiguously; assert on
-	// the rendered first letters of the section titles and the filtered
-	// server names instead.
 	require.NotContains(t, m.sidebarContent, "gopls", "the sidebar must hide the never-activated LSP")
 	require.NotContains(t, m.sidebarContent, "webhook", "the sidebar must hide the disabled MCP")
-	require.Contains(t, m.sidebarContent, "L", "the LSP section title must stay")
-	require.Contains(t, m.sidebarContent, "M", "the MCPs section title must stay")
-	require.Contains(t, m.sidebarContent, "N", "the None placeholders must replace the filtered lists")
+	require.Contains(t, m.sidebarContent, "LSP", "the LSP section title must stay")
+	require.Contains(t, m.sidebarContent, "MCP", "the MCPs section title must stay")
+	require.Contains(t, m.sidebarContent, "None", "the None placeholders must replace the filtered lists")
 }

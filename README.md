@@ -86,7 +86,9 @@ change it shows only on the direct provider.
 ### Small model display [stable]
 
 The small task model now displays on the initial screen and in the
-sidebar, in the same format as the main model, right below it.
+sidebar, in the same format as the main model, right below it. The
+credits balance and the plan limit lines lead the block, above both
+models.
 Titles and sub-agent work ride on that model; the user sees which
 one handles them at a glance.
 
@@ -115,7 +117,8 @@ task sizes on the same model, or you want to
 make sure that the small model is set, `shift+enter` applies the
 chosen model to both task sizes in one action instead of
 selecting, confirming, and re-selecting through the same dialog
-twice.
+twice. It works from either tab; setting the large model this way
+also switches the current session, like any large model pick.
 
 ### Minimalist sidebar [stable]
 
@@ -148,8 +151,10 @@ default) under `options.tui.fork.show_credits`.
 ### Visually stable status bar [stable]
 
 The status bar now carries a `CODE` badge in the standard mode,
-alongside the existing `PLAN` and `YOLO` badges, and the code mode
-gets its own banner colors.
+alongside the existing `PLAN` and `YOLO` badges. Upstream now shows
+its own banner when you return to the code mode; the fork keeps
+upstream's banner and text and only restyles it with the `CODE` badge
+and the fork's banner colors.
 
 The real problem is movement: the shift does not happen between
 plan and yolo (both carry a badge) but on entering or leaving the

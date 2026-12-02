@@ -181,7 +181,8 @@ To add a router, write a matcher in its own file and register it from
 
 `config.RegisterSelectionHook` lets a branch change the model a slot
 runs with, for example forcing the lowest reasoning effort on the
-small model. The coordinator builds models through
+small model. The coordinator builds a slot's model in `slotModel`
+(`internal/agent/shared_models.go`) through
 `cfg.EffectiveSelection(slot, sel)`, and the sidebar displays the same
 effective selection. The display therefore always matches what runs,
 without either branch knowing about the other.
@@ -196,11 +197,11 @@ without either branch knowing about the other.
 | `toggle/ly-credits-display` | base | `Toggle Hypercredits` command; hides the balance and stops its fetches for every credits router | `options.tui.fork.show_credits` (default `true`; legacy `options.tui.show_hypercredits`) |
 | `feat/ly-minimalist-sidebar` | `toggle/ly-sidebar-minimalism` | Sidebar hides disabled MCPs and never-active LSPs | reads `sidebar_minimalism` |
 | `feat/ly-hypercredit-gateway-gate` | base | Credits matcher for gateway-served Hyper models | - |
-| `feat/ly-small-model-display` | base | Small model shown below the main model (landing and sidebar), balance above both | - |
+| `feat/ly-small-model-display` | base | Small model shown below the main model (landing, sidebar and details), balance and plan limits above both. Lives in `common/model_stack.go` and `model/small_model.go`; upstream's `modelInfo` only delegates | - |
 | `feat/ly-small-model-effort` | base | Selection hook: small model runs at its lowest reasoning effort | - |
 | `feat/ly-apply-both` | base | `shift+enter` in the model dialog applies the model to both sizes | - |
 | `feat/ly-symbol-key-hints` | base | Symbol rendering of key hints plus `Toggle Symbol Hints` | `options.tui.fork.symbol_hints` (default `true`; legacy `options.tui.symbol_hints`) |
-| `feat/ly-code-mode-banner` | base | `CODE` badge and banner for the standard mode | - |
+| `feat/ly-code-mode-banner` | base | `CODE` badge for the standard mode, and the fork's `CODE` badge and colors on upstream's code mode banner (upstream owns the banner and its text since #4343) | - |
 | `feat/ly-gateway-discovery-metadata` | base | Gateway `/v1/models` metadata mapped onto the catalog | - |
 | `feat/ly-list-nogap` | base | `NoGapItem`: adjacent opted-in list items skip the gap row | - |
 | `feat/ly-mcp-capability-counts` | base | One-line MCP capability counts in the LSP style | - |
@@ -215,13 +216,18 @@ the final push.
    are the way back if a rebase goes wrong.
 
    ```sh
-   day=$(date +%F)
-   git fetch origin && git fetch upstream
+   day=$(TZ=America/Buenos_Aires date +%F)
+   git fetch origin && git fetch upstream   # two commands: one fetch of both failed before
    for b in $(git for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin); do
      [ "$b" = HEAD ] && continue
      git update-ref "refs/backups/pre-rebase-$day/$b" "origin/$b"
+     git update-ref "refs/backups/$day-pre-sync/$b" "origin/$b"
    done
    ```
+
+   Both prefixes point at the same tips: `pre-rebase-<date>` is the
+   name this file and the shared runbook use, and `<date>-pre-sync`
+   is the name the orchestrator asks for. Never delete either.
 
    If a rebase drops code (for example because upstream rewrote what
    it touched), save the dropped hunk as a patch under the fork notes
@@ -338,6 +344,13 @@ the final push.
 **Drop a feature.** Stop merging its branch into `main` at the next
 sync. Because features never depend on each other, nothing else
 changes. Keep the branch itself so the feature can come back later.
+
+**Upstream adopts a feature.** When upstream ships the same mechanism
+(as it did with the code mode banner in #4343), keep upstream's code
+and text and shrink the fork branch to what still differs, such as
+styling. Drop fork commits that become empty or duplicate upstream
+during the rebase. If nothing is left, stop merging the branch and
+keep it.
 
 **Add a feature.**
 

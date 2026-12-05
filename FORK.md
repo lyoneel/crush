@@ -192,7 +192,7 @@ without either branch knowing about the other.
 | Branch | Base | Purpose | Config key |
 |--------|------|---------|------------|
 | `upstream-main` | `upstream/main` | 1:1 upstream copy | - |
-| `base/ly-fork-plumbing` | `upstream-main` | Fork flag store, command registry, sync hooks, credits matcher registry plus display and fetch gates, model selection hooks, `-ly-<N>` version stamp, hermetic test fixes | `options.tui.fork` (the store itself) |
+| `base/ly-fork-plumbing` | `upstream-main` | Fork flag store, command registry, sync hooks, credits matcher registry plus display and fetch gates, model selection hooks, `-ly-<N>` version stamp, hermetic test fixes, a per-run agent test directory | `options.tui.fork` (the store itself) |
 | `toggle/ly-sidebar-minimalism` | base | `Toggle Compact Sidebar` command and `fork.IsSidebarMinimalism` | `options.tui.fork.sidebar_minimalism` (default `true`; legacy `options.tui.sidebar_minimalism`) |
 | `toggle/ly-credits-display` | base | `Toggle Hypercredits` command; hides the balance and stops its fetches for every credits router | `options.tui.fork.show_credits` (default `true`; legacy `options.tui.show_hypercredits`) |
 | `feat/ly-minimalist-sidebar` | `toggle/ly-sidebar-minimalism` | Sidebar hides disabled MCPs and never-active LSPs | reads `sidebar_minimalism` |
@@ -217,7 +217,8 @@ the final push.
 
    ```sh
    day=$(TZ=America/Buenos_Aires date +%F)
-   git fetch origin && git fetch upstream   # two commands: one fetch of both failed before
+   git fetch origin                # two separate commands: one fetch of both failed before
+   git fetch upstream --tags       # new release tags; a rejected moving `nightly` tag is harmless
    for b in $(git for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin); do
      [ "$b" = HEAD ] && continue
      git update-ref "refs/backups/pre-rebase-$day/$b" "origin/$b"
@@ -268,6 +269,16 @@ the final push.
 
    Also check that features build without their siblings, for example
    the small model display without the small model effort.
+
+   Test runs may overlap. The agent tests used to work in the shared
+   `/tmp/crush-test/<test>` directory, so two concurrent runs deleted
+   each other's files. Since cycle 3 (2026-12-05) base gives every run
+   its own `os.MkdirTemp` directory, and a test-only tool wrapper
+   (`pinCassettePaths` in `internal/agent/common_test.go`) maps the
+   `/tmp/crush-test/<test>` path the VCR cassettes were recorded with
+   to the real directory and back. The prompt keeps the cassette path,
+   so the cassettes need no re-recording. Sequential runs still give
+   the cleanest per-branch logs.
 
 7. **Update `main` without rewriting it.** First add a sync merge
    whose tree is exactly `upstream-main`. Its parents are the old

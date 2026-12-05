@@ -19,7 +19,7 @@ stays untouched.
   custom on it
 - **`base/ly-fork-plumbing`**: the shared infrastructure every other
   fork branch builds on (flag store, command registry, credits
-  registry, version stamp)
+  registry, version stamp, test isolation)
 - **`toggle/ly-*`**: the on/off switches; a toggle can gate several
   features, and features never depend on it
 - **`feat/ly-*`**: one branch per feature, each keeping its granular

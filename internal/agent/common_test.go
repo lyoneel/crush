@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,11 +63,27 @@ func hyperBuilder(model string) builderFunc {
 	}
 }
 
-func testEnv(t *testing.T) fakeEnv {
-	workingDir := filepath.Join("/tmp/crush-test/", t.Name())
-	os.RemoveAll(workingDir)
+// cassetteRoot is the directory the VCR cassettes were recorded under.
+// Request bodies embed it (the prompt env block, tool results) and the
+// recorded responses name files below it in tool calls, so the prompt and
+// every tool exchange must use it verbatim to match on replay.
+const cassetteRoot = "/tmp/crush-test"
 
-	err := os.MkdirAll(workingDir, 0o755)
+// cassetteWorkingDir is the per-test working directory the cassettes
+// recorded, always with forward slashes.
+func cassetteWorkingDir(t *testing.T) string {
+	return path.Join(cassetteRoot, filepath.ToSlash(t.Name()))
+}
+
+func testEnv(t *testing.T) fakeEnv {
+	// Each run works in its own temporary directory, so concurrent test
+	// runs never share or delete each other's files. Tools see the real
+	// directory; pinCassettePaths maps it to cassetteWorkingDir in what
+	// the model sees, which keeps the recorded cassettes valid. Symlinks
+	// are resolved because tools report resolved paths (macOS /var).
+	tmp, err := os.MkdirTemp("", "crush-test-")
+	require.NoError(t, err)
+	workingDir, err := filepath.EvalSymlinks(tmp)
 	require.NoError(t, err)
 
 	conn, err := db.Connect(t.Context(), t.TempDir())
@@ -85,7 +103,7 @@ func testEnv(t *testing.T) fakeEnv {
 
 	t.Cleanup(func() {
 		conn.Close()
-		os.RemoveAll(workingDir)
+		os.RemoveAll(tmp)
 	})
 
 	return fakeEnv{
@@ -131,7 +149,7 @@ func testSessionAgent(env fakeEnv, large, small fantasy.LanguageModel, systemPro
 	return agent
 }
 
-func coderAgent(r *vcr.Recorder, env fakeEnv, large, small fantasy.LanguageModel) (SessionAgent, error) {
+func coderAgent(t *testing.T, r *vcr.Recorder, env fakeEnv, large, small fantasy.LanguageModel) (SessionAgent, error) {
 	fixedTime := func() time.Time {
 		t, _ := time.Parse("1/2/2006", "1/1/2025")
 		return t
@@ -143,7 +161,7 @@ func coderAgent(r *vcr.Recorder, env fakeEnv, large, small fantasy.LanguageModel
 	prompt, err := loadPrompt(cfg, "coder",
 		prompt.WithTimeFunc(fixedTime),
 		prompt.WithPlatform("linux"),
-		prompt.WithWorkingDir(filepath.ToSlash(env.workingDir)),
+		prompt.WithWorkingDir(cassetteWorkingDir(t)),
 	)
 	if err != nil {
 		return nil, err
@@ -191,7 +209,36 @@ func coderAgent(r *vcr.Recorder, env fakeEnv, large, small fantasy.LanguageModel
 		tools.NewWriteTool(nil, env.permissions, env.history, *env.filetracker, env.workingDir),
 	}
 
-	return testSessionAgent(env, large, small, systemPrompt, allTools...), nil
+	return testSessionAgent(env, large, small, systemPrompt, pinCassettePaths(t, env.workingDir, allTools)...), nil
+}
+
+// pinCassettePaths wraps tools so the model only ever sees the cassette
+// working directory: tool input naming it is rewritten to the real
+// directory before the tool runs, and the real directory in tool output
+// is rewritten back. The rewrite happens on the assembled tool call, not
+// on the streamed response, where a path can span several chunks.
+func pinCassettePaths(t *testing.T, realDir string, list []fantasy.AgentTool) []fantasy.AgentTool {
+	pinned := cassetteWorkingDir(t)
+	out := make([]fantasy.AgentTool, len(list))
+	for i, tool := range list {
+		out[i] = pinnedPathTool{AgentTool: tool, pinned: pinned, real: realDir}
+	}
+	return out
+}
+
+type pinnedPathTool struct {
+	fantasy.AgentTool
+	pinned string
+	real   string
+}
+
+func (p pinnedPathTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+	// Forward slashes keep the JSON input valid on Windows too.
+	call.Input = strings.ReplaceAll(call.Input, p.pinned, filepath.ToSlash(p.real))
+	resp, err := p.AgentTool.Run(ctx, call)
+	resp.Content = strings.ReplaceAll(resp.Content, p.real, p.pinned)
+	resp.Content = strings.ReplaceAll(resp.Content, filepath.ToSlash(p.real), p.pinned)
+	return resp, err
 }
 
 // createSimpleGoProject creates a simple Go project structure in the given directory.

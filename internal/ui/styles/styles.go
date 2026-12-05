@@ -294,10 +294,9 @@ type Styles struct {
 
 	// ModelInfo (model name, provider, reasoning, token/cost summary)
 	ModelInfo struct {
-		Icon                 lipgloss.Style // Main model icon (◇)
-		SmallIcon            lipgloss.Style // Small model icon (same glyph, subdued)
+		Icon                 lipgloss.Style // Model icon (◇)
 		Name                 lipgloss.Style // Model name text
-		Provider             lipgloss.Style // "[provider]" text in the fork's stacked model display
+		Provider             lipgloss.Style // "via <provider>" text
 		ProviderFallback     lipgloss.Style // Provider on its own second line
 		Reasoning            lipgloss.Style // Reasoning effort text
 		TokenCount           lipgloss.Style // "(42K)" token count
@@ -646,7 +645,6 @@ type Styles struct {
 		Help lipgloss.Style
 
 		// Mode badges shown before the help hints.
-		ModeBadgeStd      lipgloss.Style
 		ModeBadgePlan     lipgloss.Style
 		ModeBadgeYolo     lipgloss.Style
 		ModeBadgeSysadmin lipgloss.Style

@@ -183,7 +183,7 @@ func renderHeaderDetails(
 		parts = append(parts, formattedPercentage)
 	}
 
-	if com.ShowCredits() && hyperCredits != nil {
+	if com.IsHyper() && hyperCredits != nil {
 		hc := t.Header.HypercreditIcon.Render(styles.HypercreditIcon) + " " + t.Header.Percentage.Render(common.FormatCredits(*hyperCredits))
 		parts = append(parts, hc)
 	}

@@ -8,7 +8,6 @@ import (
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/crush/internal/ui/common"
 	"github.com/charmbracelet/crush/internal/ui/styles"
 )
 
@@ -20,7 +19,6 @@ func renderDialogHelp(t *styles.Styles, h *help.Model, km help.KeyMap, contentWi
 
 // shortHelpLine packs enabled bindings into width, ending in an ellipsis rather than overflowing or on a separator.
 func shortHelpLine(h *help.Model, bindings []key.Binding, width int) string {
-	bindings = common.SymbolBindings(bindings)
 	line, keptEsc := packHelpLine(h, bindings, width)
 	if keptEsc {
 		return line

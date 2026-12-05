@@ -108,9 +108,8 @@ func (s *Status) SetMode(mode uiInputMode, permMode permission.PermissionMode) {
 	s.permMode = permMode
 }
 
-// modeBadge renders the badge for the current mode. Every mode gets a
-// badge: the standard coding mode shows CODE in the success green, so
-// the indicator area never changes shape between modes.
+// modeBadge renders the badge for the current mode, or an empty string in
+// the default coding mode.
 func (s *Status) modeBadge() string {
 	t := s.com.Styles
 	// Mirror the editor prompt precedence: planning wins over YOLO, which
@@ -124,7 +123,7 @@ func (s *Status) modeBadge() string {
 	case permission.PermissionModeYolo:
 		return t.Status.ModeBadgeYolo.String()
 	}
-	return t.Status.ModeBadgeStd.String()
+	return ""
 }
 
 // SetWidth sets the width of the status bar and help view.
@@ -161,7 +160,7 @@ func (s *Status) Draw(scr uv.Screen, area uv.Rectangle) {
 			helpWidth -= lipgloss.Width(badge) + 1 + badgeLeftInset
 		}
 		s.help.SetWidth(max(0, helpWidth))
-		helpView := helpStyle.Render(s.help.View(common.NewSymbolKeyMap(s.helpKm)))
+		helpView := helpStyle.Render(s.help.View(s.helpKm))
 		if badge != "" {
 			// Indent the rows after the first so the expanded help lines up
 			// with the hints on the badge row.

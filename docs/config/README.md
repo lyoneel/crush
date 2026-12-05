@@ -108,6 +108,22 @@ not discover or execute a `crushrc` from those locations.
 > (`%LOCALAPPDATA%\crush` on Windows). This is application state, and should
 > not be edited by hand.
 
+### Starting clean
+
+`crush --clean` starts Crush without reading any of the above: no system,
+global, or project config, no plugins, skills, context files such as
+`AGENTS.md`, or custom commands, and no saved sessions. Crush keeps its config
+and data in a scratch directory for that run, so onboarding and anything else
+it saves are discarded when it exits, and it writes nothing into the project.
+You stay signed in: the API keys and logins you saved are carried over, and a
+login Crush renews is saved back so your other sessions keep working. A login
+to a provider that a plugin adds needs that plugin's provider, so when you have
+one Crush runs your global plugins once at startup to find it, and uses
+nothing else they set. API keys and credentials from the environment still
+work, and `.gitignore` and `.crushignore` files still hide what they hide.
+`--clean` can't be combined with `--data-dir`, `--host`, `--session`, or
+`--continue`.
+
 ## Command Reference
 
 The sections below read like CLI help. Entity commands use `add` to create or

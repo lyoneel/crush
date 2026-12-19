@@ -3,6 +3,7 @@ package model
 import (
 	"testing"
 
+	"github.com/charmbracelet/crush/internal/ui/attachments"
 	"github.com/charmbracelet/crush/internal/ui/common"
 	"github.com/stretchr/testify/require"
 )
@@ -13,6 +14,7 @@ import (
 func TestSymbolHintsStatusRenderSwitch(t *testing.T) {
 	t.Cleanup(func() { common.SetSymbolHintsEnabled(true) })
 	u := newPrismTestUI()
+	u.attachments = attachments.New(nil, attachments.Keymap{})
 	u.status.helpKm = u
 
 	render := func() string {

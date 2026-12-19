@@ -206,7 +206,7 @@ func (s *Status) Draw(scr uv.Screen, area uv.Rectangle) {
 			}
 		}
 		s.help.SetWidth(max(0, helpWidth))
-		helpView := helpStyle.Render(s.help.View(keyhint.Wrap(s.helpKm)))
+		helpView := helpStyle.Render(s.help.View(common.NewSymbolKeyMap(keyhint.Wrap(s.helpKm))))
 		if badge != "" {
 			// Indent the rows after the first so the expanded help lines up
 			// with the hints on the badge row.

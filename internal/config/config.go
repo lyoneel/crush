@@ -420,6 +420,9 @@ type TUIOptions struct {
 	ExitBanner  ExitBanner      `json:"exit_banner,omitempty" jsonschema:"description=Exit banner style after quitting Crush,enum=default,enum=compact,enum=none,default=default"`
 	Timestamps  TimestampFormat `json:"timestamps,omitempty" jsonschema:"description=Completion timestamp format. Off hides the timestamp.,enum=12h,enum=24h,enum=off,default=24h"`
 	Images      *bool           `json:"images,omitempty" jsonschema:"description=Show pictures the agent views in the TUI. Terminals without graphics support get colored half blocks,default=true"`
+	// Fork holds the fork's boolean feature flags, keyed by flag name.
+	// See fork_flags.go and FORK.md.
+	Fork map[string]bool `json:"fork,omitempty" jsonschema:"description=Fork feature flags keyed by flag name"`
 }
 
 // IsTransparent reports whether the TUI draws a transparent background. The
@@ -453,7 +456,12 @@ func (t *TUIOptions) ScrollSpeedValue() float64 {
 // Older Crush builds stored the selected theme as `"theme":
 // "gruvbox-dark"`. When that string is encountered it is promoted to the
 // active theme name so existing configs keep loading.
-func (t *TUIOptions) UnmarshalJSON(data []byte) error {
+func (t *TUIOptions) UnmarshalJSON(data []byte) (err error) {
+	defer func() {
+		if err == nil {
+			foldLegacyForkFlags(t, data)
+		}
+	}()
 	type tuiOptionsAlias TUIOptions
 	var loose struct {
 		tuiOptionsAlias

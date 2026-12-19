@@ -1241,7 +1241,7 @@ func TestStatusModeBadge(t *testing.T) {
 		perm  permission.PermissionMode
 		badge string
 	}{
-		{"code", uiInputModeCode, permission.PermissionModeNormal, ""},
+		{"code", uiInputModeCode, permission.PermissionModeNormal, "CODE"},
 		{"yolo", uiInputModeCode, permission.PermissionModeYolo, "YOLO"},
 		{"sysadmin", uiInputModeCode, permission.PermissionModeSysadmin, "SYSADMIN"},
 		{"plan wins", uiInputModePlan, permission.PermissionModeSysadmin, "PLAN"},
@@ -1254,7 +1254,7 @@ func TestStatusModeBadge(t *testing.T) {
 	// by a caret that points down, or up at the menu while it is open.
 	s.SetMode(uiInputModeCode, permission.PermissionModeNormal)
 	s.SetModeMenu(true, false)
-	require.Equal(t, "▼ NORMAL", strings.TrimSpace(ansi.Strip(s.modeBadge())))
+	require.Equal(t, "▼ CODE", strings.TrimSpace(ansi.Strip(s.modeBadge())))
 	s.SetMode(uiInputModeCode, permission.PermissionModeYolo)
 	s.SetModeMenu(true, true)
 	require.Equal(t, "▲ YOLO", strings.TrimSpace(ansi.Strip(s.modeBadge())))

@@ -35,7 +35,7 @@ func badgesOf(s Styles, o quickStyleOpts) []badge {
 		{"Status.InfoMessage", s.Status.InfoMessage, o.successMostSubtle, o.bgLessVisible},
 		{"Status.UpdateMessage", s.Status.UpdateMessage, o.successMostSubtle, o.bgLessVisible},
 		{"Status.WarnMessage", s.Status.WarnMessage, o.warningSubtle, o.bgMostVisible},
-		{"Status.ModeBadgeNormal", s.Status.ModeBadgeNormal, o.success, o.bgBase},
+		{"Status.ModeBadgeNormal", s.Status.ModeBadgeNormal, o.successMostSubtle, o.bgMostVisible},
 		{"Status.ModeBadgeYolo", s.Status.ModeBadgeYolo, o.busy, o.bgBase},
 		{"Status.ModeBannerYolo", s.Status.ModeBannerYolo, o.yolo, o.bgBase},
 		{"Editor.PromptYoloIconFocused", s.Editor.PromptYoloIconFocused, o.busy, o.bgBase},
@@ -52,6 +52,12 @@ func badgesOf(s Styles, o quickStyleOpts) []badge {
 // role. Rosé Pine's mid-tone pine fills take the text color; dawn's light
 // gold fills take the deep text color instead.
 var badgeInkExceptions = map[string]map[string]string{
+	"keanu": {
+		"Status.ModeBadgeNormal": "#00ff41",
+	},
+	"kitt": {
+		"Status.ModeBadgeNormal": "#f7f4f2",
+	},
 	"rose-pine": {
 		"Status.SuccessIndicator":    "#e0def4",
 		"Status.InfoIndicator":       "#e0def4",
@@ -59,15 +65,17 @@ var badgeInkExceptions = map[string]map[string]string{
 		"Status.SuccessMessage":      "#e0def4",
 		"Status.InfoMessage":         "#e0def4",
 		"Status.UpdateMessage":       "#e0def4",
+		"Status.ModeBadgeNormal":     "#e0def4",
 		"Attachments.Image":          "#e0def4",
 		"Attachments.Text":           "#e0def4",
 		"Attachments.Skill":          "#e0def4",
 		"Tool.AgenticFetchPromptTag": "#e0def4",
 	},
 	"rose-pine-moon": {
-		"Status.SuccessMessage": "#e0def4",
-		"Status.InfoMessage":    "#e0def4",
-		"Status.UpdateMessage":  "#e0def4",
+		"Status.SuccessMessage":  "#e0def4",
+		"Status.InfoMessage":     "#e0def4",
+		"Status.UpdateMessage":   "#e0def4",
+		"Status.ModeBadgeNormal": "#e0def4",
 	},
 	"rose-pine-dawn": {
 		"Status.WarnIndicator":         "#575279",
@@ -75,6 +83,7 @@ var badgeInkExceptions = map[string]map[string]string{
 		"Status.SuccessMessage":        "#575279",
 		"Status.InfoMessage":           "#575279",
 		"Status.UpdateMessage":         "#575279",
+		"Status.ModeBadgeNormal":       "#464261",
 		"Status.ModeBadgeYolo":         "#575279",
 		"Status.ModeBannerYolo":        "#575279",
 		"Editor.PromptYoloIconFocused": "#575279",

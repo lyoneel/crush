@@ -135,8 +135,9 @@ func (s *Status) ModeBadgeContains(x, y int) bool {
 	return image.Pt(x, y).In(s.badgeArea)
 }
 
-// modeBadge renders the badge for the current mode. The default coding mode
-// has none, unless the badge opens the mode menu.
+// modeBadge renders the badge for the current mode. Every mode gets a
+// badge: the standard coding mode shows CODE in the success green, so
+// the indicator area never changes shape between modes.
 func (s *Status) modeBadge() string {
 	t := s.com.Styles
 	// Mirror the editor prompt precedence: planning wins over YOLO, which
@@ -148,10 +149,8 @@ func (s *Status) modeBadge() string {
 		return s.renderBadge(t.Status.ModeBadgeSysadmin)
 	case s.permMode == permission.PermissionModeYolo:
 		return s.renderBadge(t.Status.ModeBadgeYolo)
-	case s.modeMenu:
-		return s.renderBadge(t.Status.ModeBadgeNormal)
 	}
-	return ""
+	return s.renderBadge(t.Status.ModeBadgeNormal)
 }
 
 // renderBadge renders a mode badge. Where the badge opens the mode menu it

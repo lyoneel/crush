@@ -10,6 +10,7 @@ import (
 
 	"charm.land/catwalk/v3/pkg/catwalk"
 	"github.com/charmbracelet/crush/internal/agent"
+	"github.com/charmbracelet/crush/internal/agent/tools/mcp"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/message"
 	"github.com/charmbracelet/crush/internal/permission"
@@ -41,11 +42,6 @@ func NewCoordinator(
 		return nil, err
 	}
 
-	// Hermeticity: config.Init merges the user's global hook config, and
-	// a configured lifecycle hook writes an extra transcript message per
-	// run. Tests assert exact transcript contents, so drop all hooks.
-	cfg.Config().Hooks = nil
-
 	const (
 		providerID = "test-openai-compat"
 		modelID    = "test-model"
@@ -73,5 +69,6 @@ func NewCoordinator(
 		Sessions:    sessions,
 		Messages:    messages,
 		Permissions: permission.NewPermissionService(workingDir, nil, nil),
+		MCP:         mcp.NewManager(cfg),
 	})
 }

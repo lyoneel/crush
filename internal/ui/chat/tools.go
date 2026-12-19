@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -113,6 +114,9 @@ type ToolRenderOpts struct {
 	Status          ToolStatus
 	// Elapsed is how long the call has run, or zero when that is unknown.
 	Elapsed time.Duration
+	// WorkingDir is the session's working directory, used to shorten
+	// displayed paths that live inside it.
+	WorkingDir string
 	// LiveOutput is output streamed while the tool runs, shown instead of
 	// the result until the tool finishes.
 	LiveOutput string
@@ -178,6 +182,11 @@ type baseToolMessageItem struct {
 	sty             *styles.Styles
 	anim            *anim.Anim
 	expandedContent bool
+	// workingDir is the session's working directory, used to display
+	// tool paths inside it as relative paths.
+	workingDir string
+	// turnTimer is set while the UI has handed this call's spinner the turn time.
+	turnTimer turnTimerSlot
 
 	// rendered, animDrawn and renderedTimer describe the last render:
 	// whether it drew the spinner, and the timer text it was based on.
@@ -187,6 +196,14 @@ type baseToolMessageItem struct {
 	rendered      bool
 	animDrawn     bool
 	renderedTimer string
+
+	// showImages makes the item show the picture of an image result.
+	showImages bool
+	image      toolImage
+	// links indexes the OSC 8 hyperlink spans in the last rendered
+	// output so a plain click on a URL opens it in the browser (see
+	// parseHyperlinkSpans for why the app must handle this itself).
+	links hyperlinkIndex
 }
 
 // LiveOutputItem is implemented by tool items that can show output while
@@ -239,21 +256,23 @@ func newBaseToolMessageItem(
 		status:                   status,
 		hasCappedWidth:           hasCappedWidth,
 	}
-	t.anim = anim.New(anim.Settings{
-		ID:          toolCall.ID,
-		Size:        15,
-		GradColorA:  sty.WorkingGradFromColor,
-		GradColorB:  sty.WorkingGradToColor,
-		LabelColor:  sty.WorkingLabelColor,
-		CycleColors: true,
-		// Timer on the pending spinner: quick tools (view, grep, edit)
-		// show the overall turn time, long-running ones their own
-		// elapsed time once it becomes the more useful signal.
-		Suffix:      t.spinnerTimer,
-		SuffixColor: sty.WorkingTimerColor,
-	})
+	t.anim = newTurnAnim(sty, toolCall.ID, t.turnTimer.text)
 
 	return t
+}
+
+// CarriesTurnTimer reports whether the call's spinner is showing, which for
+// most tools is only while the model writes its arguments.
+func (t *baseToolMessageItem) CarriesTurnTimer() bool {
+	return !t.toolCall.Finished && t.status != ToolStatusCanceled && t.result == nil
+}
+
+// SetTurnTimer makes the spinner show sessionID's turn time, or nothing
+// when sessionID is empty.
+func (t *baseToolMessageItem) SetTurnTimer(sessionID string) {
+	if t.turnTimer.set(sessionID) {
+		t.Bump()
+	}
 }
 
 // NewToolMessageItem creates a new [ToolMessageItem] based on the tool call name.
@@ -270,9 +289,11 @@ func NewToolMessageItem(
 	workingDir string,
 ) ToolMessageItem {
 	var item ToolMessageItem
-	switch toolCall.Name {
+	switch renderedToolName(toolCall) {
 	case tools.BashToolName:
 		item = NewBashToolMessageItem(sty, toolCall, result, canceled, workingDir)
+	case tools.TerminalToolName:
+		item = NewTerminalToolMessageItem(sty, toolCall, result, canceled)
 	case tools.JobOutputToolName:
 		item = NewJobOutputToolMessageItem(sty, toolCall, result, canceled, workingDir)
 	case tools.JobKillToolName:
@@ -283,10 +304,8 @@ func NewToolMessageItem(
 		item = NewViewToolMessageItem(sty, toolCall, result, canceled)
 	case tools.WriteToolName:
 		item = NewWriteToolMessageItem(sty, toolCall, result, canceled)
-	case tools.EditToolName:
+	case tools.EditToolName, tools.MultiEditToolName:
 		item = NewEditToolMessageItem(sty, toolCall, result, canceled)
-	case tools.MultiEditToolName:
-		item = NewMultiEditToolMessageItem(sty, toolCall, result, canceled)
 	case tools.GlobToolName:
 		item = NewGlobToolMessageItem(sty, toolCall, result, canceled)
 	case tools.GrepToolName:
@@ -339,7 +358,21 @@ func NewToolMessageItem(
 		}
 	}
 	item.SetMessageID(messageID)
+	if s, ok := item.(interface{ setWorkingDir(string) }); ok {
+		s.setWorkingDir(workingDir)
+	}
 	return item
+}
+
+// setWorkingDir records the session's working directory on the item so its
+// renderer can shorten displayed paths that live inside it.
+func (t *baseToolMessageItem) setWorkingDir(workingDir string) {
+	if t.workingDir == workingDir {
+		return
+	}
+	t.workingDir = workingDir
+	t.clearCache()
+	t.Bump()
 }
 
 // SetCompact implements the Compactable interface.
@@ -364,7 +397,7 @@ func (t *baseToolMessageItem) Spinning() bool {
 
 // restyleAnim implements [animRestyler].
 func (t *baseToolMessageItem) restyleAnim() {
-	t.anim.SetColors(t.sty.WorkingLabelColor, t.sty.WorkingGradFromColor, t.sty.WorkingGradToColor, nil)
+	restyleWorkingAnim(t.anim, t.sty)
 }
 
 // Advance implements [Animatable].
@@ -393,7 +426,7 @@ func (t *baseToolMessageItem) Advance() bool {
 // timerKey returns the time-dependent text a running tool can draw
 // without its spinner: its own elapsed time and the turn's.
 func (t *baseToolMessageItem) timerKey() string {
-	return common.FormatDuration(t.elapsed()) + "|" + common.CurrentElapsed()
+	return common.FormatDuration(t.elapsed()) + "|" + t.turnTimer.text()
 }
 
 // renderStale reports whether a running tool's last render may no longer
@@ -405,10 +438,7 @@ func (t *baseToolMessageItem) renderStale() bool {
 
 // RawRender implements [MessageItem].
 func (t *baseToolMessageItem) RawRender(width int) string {
-	toolItemWidth := width - MessageLeftPaddingTotal
-	if t.hasCappedWidth {
-		toolItemWidth = cappedMessageWidth(width)
-	}
+	toolItemWidth := t.itemWidth(width)
 
 	content, height, ok := t.getCachedRender(toolItemWidth)
 	// Rerender when there is no cache, or while running when the cached
@@ -418,7 +448,7 @@ func (t *baseToolMessageItem) RawRender(width int) string {
 		// mid-render makes the next frame render again.
 		timer := t.timerKey()
 		t.anim.TakeDrawn()
-		content = t.renderTool(toolItemWidth)
+		content = t.appendImageRows(t.renderTool(toolItemWidth), toolItemWidth)
 		t.rendered = true
 		t.animDrawn = t.anim.TakeDrawn()
 		t.renderedTimer = timer
@@ -434,6 +464,10 @@ func (t *baseToolMessageItem) RawRender(width int) string {
 		// cache the rendered content
 		t.setCachedRender(content, toolItemWidth, height)
 	}
+
+	// Index hyperlink spans only when the rendered content changed; the
+	// index self-invalidates so cached renders skip the scan entirely.
+	t.links.index(content)
 
 	return t.renderHighlighted(content, toolItemWidth, height)
 }
@@ -460,6 +494,7 @@ func (t *baseToolMessageItem) renderTool(width int) string {
 		Status:          t.computeStatus(),
 		Elapsed:         t.elapsed(),
 		LiveOutput:      t.liveOutput,
+		WorkingDir:      t.workingDir,
 	})
 }
 
@@ -483,19 +518,32 @@ func (t *baseToolMessageItem) Render(width int) string {
 			return cached
 		}
 	}
-	var prefix string
-	if t.isCompact {
-		prefix = t.sty.Messages.ToolCallCompact.Render()
-	} else if t.focused {
-		prefix = t.sty.Messages.ToolCallFocused.Render()
-	} else {
-		prefix = t.sty.Messages.ToolCallBlurred.Render()
-	}
-	out := prefixLines(t.RawRender(width), prefix)
+	out := prefixLines(t.RawRender(width), t.prefix())
 	if useCache {
 		t.setCachedPrefixedRender(out, width, key)
 	}
 	return out
+}
+
+// itemWidth is the width the tool renders at inside a list of the given
+// width.
+func (t *baseToolMessageItem) itemWidth(width int) int {
+	if t.hasCappedWidth {
+		return cappedMessageWidth(width)
+	}
+	return width - MessageLeftPaddingTotal
+}
+
+// prefix is the gutter drawn before every line of the item.
+func (t *baseToolMessageItem) prefix() string {
+	switch {
+	case t.isCompact:
+		return t.sty.Messages.ToolCallCompact.Render()
+	case t.focused:
+		return t.sty.Messages.ToolCallFocused.Render()
+	default:
+		return t.sty.Messages.ToolCallBlurred.Render()
+	}
 }
 
 // ToolCall returns the tool call associated with this message item.
@@ -517,7 +565,8 @@ func (t *baseToolMessageItem) elapsed() time.Duration {
 	switch {
 	case t.result != nil:
 		end = t.result.FinishedAtMs
-	case t.status == ToolStatusCanceled:
+	case t.status == ToolStatusCanceled, t.status == ToolStatusAwaitingPermission:
+		// Nothing has run yet: the clock restarts when the prompt is granted.
 		end = 0
 	}
 	if start == 0 || end < start {
@@ -526,25 +575,8 @@ func (t *baseToolMessageItem) elapsed() time.Duration {
 	return common.ElapsedSince(time.UnixMilli(start), time.UnixMilli(end))
 }
 
-// toolTimerOwnTimeThreshold is how long a tool call must run before its
-// own elapsed time takes over the pending spinner's timer. Quick tools
-// (view, grep, edit) never cross it and keep showing the overall turn
-// time, which is the more useful signal for them; long-running ones
-// (bash, fetch, sub-agents) switch to their own duration once it starts
-// to matter.
-const toolTimerOwnTimeThreshold = 10 * time.Second
-
-// spinnerTimer returns the timer text shown next to the pending
-// spinner: the overall turn time while the tool is quick, its own
-// elapsed time once it has been running long enough to matter. Empty
-// when no turn is active and the start time is unknown, so renders of
-// restored sessions are unaffected.
-func (t *baseToolMessageItem) spinnerTimer() string {
-	if d := t.elapsed(); d >= toolTimerOwnTimeThreshold {
-		return common.FormatDuration(d)
-	}
-	return common.CurrentElapsed()
-}
+// toolTimerThreshold is how long a call must run before its header shows took=.
+const toolTimerThreshold = 2 * time.Second
 
 // SetResult sets the tool result associated with this message item.
 func (t *baseToolMessageItem) SetResult(res *message.ToolResult) {
@@ -627,7 +659,23 @@ func (t *baseToolMessageItem) ToggleExpanded() bool {
 
 // HandleMouseClick implements MouseClickable.
 func (t *baseToolMessageItem) HandleMouseClick(btn ansi.MouseButton, x, y int) bool {
-	return btn == ansi.MouseLeft
+	handled, _ := t.HandleMouseClickCmd(btn, x, y)
+	return handled
+}
+
+// HandleMouseClickCmd implements [list.MouseClickCommandable]. A plain
+// click on a hyperlink span in the tool output opens the URL in the
+// browser (producing a command, which suppresses the expansion toggle);
+// any other left click reports handled with a nil command so the generic
+// Expandable path toggles the item as before.
+func (t *baseToolMessageItem) HandleMouseClickCmd(btn ansi.MouseButton, x, y int) (bool, tea.Cmd) {
+	if btn != ansi.MouseLeft {
+		return false, nil
+	}
+	if url := spanAt(t.links.spans, y, x-MessageLeftPaddingTotal); url != "" {
+		return true, openURL(url)
+	}
+	return true, nil
 }
 
 // HandleKeyEvent implements KeyEventHandler.
@@ -738,23 +786,10 @@ func unescapePartialString(s string) string {
 	}
 }
 
-// waitingForToolMessage builds the "Waiting for tool response..." label,
-// including how long the tool has been running and, when a turn is
-// active, the total elapsed turn time.
-func waitingForToolMessage(opts *ToolRenderOpts) string {
-	msg := "Waiting for tool response"
-	if opts.Elapsed > 0 {
-		msg += fmt.Sprintf(" for %s", common.FormatDuration(opts.Elapsed))
-	}
-	if total := common.CurrentElapsed(); total != "" {
-		msg += fmt.Sprintf(" (%s total)", total)
-	}
-	return msg + "..."
-}
-
-// toolEarlyStateContent handles error/cancelled/pending states before content rendering.
-// Returns the rendered output and true if early state was handled.
-func toolEarlyStateContent(sty *styles.Styles, opts *ToolRenderOpts, width int) (string, bool) {
+// toolStateBlock renders everything a non-finished tool shows: the error,
+// cancellation or permission-wait text under its header. A running tool has
+// no body, so it is only the header, whose took= shows its progress.
+func toolStateBlock(sty *styles.Styles, opts *ToolRenderOpts, width int, header string) (string, bool) {
 	var msg string
 	switch opts.Status {
 	case ToolStatusError:
@@ -762,9 +797,9 @@ func toolEarlyStateContent(sty *styles.Styles, opts *ToolRenderOpts, width int) 
 	case ToolStatusCanceled:
 		msg = sty.Tool.StateCancelled.Render("Canceled.")
 	case ToolStatusAwaitingPermission:
-		msg = sty.Tool.StateWaiting.Render("Requesting permission...") + toolTimerSuffix(sty)
+		msg = sty.Tool.StateWaiting.Render("Requesting permission...")
 	case ToolStatusRunning:
-		msg = sty.Tool.StateWaiting.Render(waitingForToolMessage(opts))
+		return header, true
 	default:
 		return "", false
 	}
@@ -773,7 +808,7 @@ func toolEarlyStateContent(sty *styles.Styles, opts *ToolRenderOpts, width int) 
 		// gutter the capped content width leaves on the right.
 		msg = truncateToWidth(msg, width+MessageLeftPaddingTotal)
 	}
-	return msg, true
+	return joinToolParts(header, msg), true
 }
 
 // truncateToWidth cuts each line of s to width cells, marking a cut with
@@ -789,15 +824,49 @@ func truncateToWidth(s string, width int) string {
 	return strings.Join(lines, "\n")
 }
 
-// toolTimerSuffix renders the live turn timer shown next to tool calls
-// that are still in flight. Returns an empty string when no turn is
-// active, so renders of persisted sessions are unaffected.
-func toolTimerSuffix(sty *styles.Styles) string {
-	elapsed := common.CurrentElapsed()
-	if elapsed == "" {
+const interruptedToolResultPrefix = "tool call was interrupted and did not produce a result"
+
+// toolWarningOutcome reads the result's typed outcome. Older messages only
+// have prose, so those retain a legacy fallback.
+func toolWarningOutcome(result *message.ToolResult) message.ToolResultOutcome {
+	if result == nil {
 		return ""
 	}
-	return " " + lipgloss.NewStyle().Foreground(sty.WorkingTimerColor).Render(elapsed)
+	switch result.Outcome {
+	case message.ToolResultOutcomeDenied,
+		message.ToolResultOutcomeCancelled,
+		message.ToolResultOutcomeInterrupted:
+		return result.Outcome
+	}
+
+	content := strings.ToLower(result.Content)
+	switch {
+	case strings.Contains(content, "user denied permission"):
+		return message.ToolResultOutcomeDenied
+	case strings.Contains(content, "user cancelled"):
+		return message.ToolResultOutcomeCancelled
+	case strings.HasPrefix(content, interruptedToolResultPrefix):
+		return message.ToolResultOutcomeInterrupted
+	default:
+		return ""
+	}
+}
+
+// toolErrorText gives user-initiated endings short UI copy in every mode.
+func toolErrorText(result *message.ToolResult) string {
+	if result == nil {
+		return ""
+	}
+	switch toolWarningOutcome(result) {
+	case message.ToolResultOutcomeDenied:
+		return "Permission denied."
+	case message.ToolResultOutcomeCancelled:
+		return "Cancelled."
+	case message.ToolResultOutcomeInterrupted:
+		return "Tool call interrupted."
+	default:
+		return result.Content
+	}
 }
 
 // toolErrorContent formats an error message with an ERROR or WARN tag.
@@ -805,9 +874,8 @@ func toolErrorContent(sty *styles.Styles, result *message.ToolResult, width int)
 	if result == nil {
 		return ""
 	}
-	errContent := strings.ReplaceAll(result.Content, "\n", " ")
-	if strings.Contains(errContent, "User denied permission") ||
-		strings.Contains(errContent, "User cancelled") {
+	errContent := strings.ReplaceAll(toolErrorText(result), "\n", " ")
+	if toolWarningOutcome(result) != "" {
 		deniedTag := sty.Tool.WarnTag.Render("WARN")
 		deniedTagWidth := lipgloss.Width(deniedTag)
 		errContent = ansi.Truncate(errContent, width-deniedTagWidth-3, "…")
@@ -827,14 +895,13 @@ func toolErrorBlock(sty *styles.Styles, result *message.ToolResult, width int, e
 		return ""
 	}
 	tag, msgStyle := sty.Tool.ErrorTag.Render("ERROR"), sty.Tool.ErrorMessage
-	if strings.Contains(result.Content, "User denied permission") ||
-		strings.Contains(result.Content, "User cancelled") {
+	if toolWarningOutcome(result) != "" {
 		tag, msgStyle = sty.Tool.WarnTag.Render("WARN"), sty.Tool.WarnMessage
 	}
 	indent := lipgloss.Width(tag) + 1
 	textWidth := max(1, width-indent-2)
 	var lines []string
-	for _, para := range strings.Split(strings.TrimSpace(result.Content), "\n") {
+	for _, para := range strings.Split(strings.TrimSpace(toolErrorText(result)), "\n") {
 		// Paths break at their slashes rather than mid-name, so a long
 		// path does not leave the word before it alone on a line.
 		lines = append(lines, strings.Split(ansi.Wrap(strings.TrimRight(para, " \t"), textWidth, "/"), "\n")...)
@@ -877,35 +944,33 @@ func toolIcon(sty *styles.Styles, status ToolStatus) string {
 	}
 }
 
-// toolParamList formats tool parameters as "main (key=value, ...)" with truncation.
-// When opts.ExpandedContent is true, the output wraps instead of truncating,
-// unless the tool is compact (nested in an agent tree), which always truncates.
-func toolParamList(sty *styles.Styles, params []string, width int, opts *ToolRenderOpts) string {
+// toolParamList formats a header's main parameter and its options as
+// "main (key=value, ...)". An empty main parameter leaves just the options.
+func toolParamList(sty *styles.Styles, main string, pairs []string, width int, opts *ToolRenderOpts) string {
 	// minSpaceForMainParam is the min space required for the main param
 	// if this is less that the value set we will only show the main param nothing else
 	const minSpaceForMainParam = 30
-	if len(params) == 0 {
+	if main == "" && len(pairs) == 0 {
 		return ""
 	}
 
-	mainParam := params[0]
-
-	// Build key=value pairs from remaining params (consecutive key, value pairs).
 	var kvPairs []string
-	for i := 1; i+1 < len(params); i += 2 {
-		if params[i+1] != "" {
-			kvPairs = append(kvPairs, fmt.Sprintf("%s=%s", params[i], params[i+1]))
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if pairs[i+1] != "" {
+			kvPairs = append(kvPairs, fmt.Sprintf("%s=%s", pairs[i], pairs[i+1]))
 		}
 	}
 
 	// Try to include key=value pairs if there's enough space.
-	output := mainParam
+	output := main
 	if len(kvPairs) > 0 {
 		partsStr := strings.Join(kvPairs, ", ")
-		if remaining := width - lipgloss.Width(partsStr) - 3; remaining >= minSpaceForMainParam {
-			// main param is syntax highlighted so style the param as well
-			pairs := sty.Tool.ParamMain.Render(fmt.Sprintf("(%s)", partsStr))
-			output = fmt.Sprintf("%s %s", mainParam, pairs)
+		if main == "" || width-lipgloss.Width(partsStr)-3 >= minSpaceForMainParam {
+			rendered := sty.Tool.ParamMain.Render(fmt.Sprintf("(%s)", partsStr))
+			output = rendered
+			if main != "" {
+				output = fmt.Sprintf("%s %s", main, rendered)
+			}
 		}
 	}
 
@@ -953,9 +1018,20 @@ func capLineWidths(s string, width int) string {
 // toolHeader builds the tool header line: "● ToolName params..."
 // When opts.ExpandedContent is true, long parameters wrap instead of truncating.
 func toolHeader(sty *styles.Styles, status ToolStatus, name string, width int, opts *ToolRenderOpts, params ...string) string {
+	var main string
+	var pairs []string
+	if len(params) > 0 {
+		main = params[0]
+		pairs = params[1:]
+	}
+	// Show how long the call ran (or has been running), but only once it
+	// has taken long enough to matter; on quick tools it is noise.
+	if opts != nil && opts.Elapsed >= toolTimerThreshold {
+		pairs = append(slices.Clip(pairs), "took", common.FormatDuration(opts.Elapsed))
+	}
 	prefix := toolHeaderPrefix(sty, status, name, opts)
 	prefixWidth := lipgloss.Width(prefix)
-	paramsStr := toolParamList(sty, params, width-prefixWidth, opts)
+	paramsStr := toolParamList(sty, main, pairs, width-prefixWidth, opts)
 
 	// When expanded, toolParamList may return multiple lines. Indent
 	// continuation lines to align with the first line's param text.
@@ -992,6 +1068,7 @@ func renderPlainToolOutput(sty *styles.Styles, content string, width int, expand
 		return ""
 	}
 	content = common.RemapANSI16(content, sty.ANSI)
+	content = hyperlinkizeURLs(content)
 	lines := strings.Split(content, "\n")
 
 	maxLines := collapsedMaxLines(len(lines))
@@ -1308,14 +1385,21 @@ func formatSize(bytes int) string {
 	}
 }
 
-// toolOutputDiffContent renders a diff between old and new content.
-func toolOutputDiffContent(sty *styles.Styles, file, oldContent, newContent string, width int, expanded bool) string {
-	bodyWidth := width - toolBodyLeftPaddingTotal
+// fileDiff returns a diff formatter for a change to file that its tool
+// result keeps as a unified diff or, in sessions saved before that, as the
+// whole file before and after.
+func fileDiff(sty *styles.Styles, file, patch, oldContent, newContent string) *diffview.DiffView {
+	formatter := common.DiffFormatter(sty)
+	if patch != "" {
+		return formatter.Patch(file, patch)
+	}
+	return formatter.Before(file, oldContent).After(file, newContent)
+}
 
-	formatter := common.DiffFormatter(sty).
-		Before(file, oldContent).
-		After(file, newContent).
-		Width(bodyWidth)
+// toolOutputDiffContent renders the change formatter holds.
+func toolOutputDiffContent(sty *styles.Styles, formatter *diffview.DiffView, width int, expanded bool) string {
+	bodyWidth := width - toolBodyLeftPaddingTotal
+	formatter = formatter.Width(bodyWidth)
 
 	// Use split view for wide terminals.
 	if width > maxTextWidth {
@@ -1366,39 +1450,6 @@ func formatNonZero(value int) string {
 		return ""
 	}
 	return fmt.Sprintf("%d", value)
-}
-
-// toolOutputMultiEditDiffContent renders a diff with optional failed edits note.
-func toolOutputMultiEditDiffContent(sty *styles.Styles, file string, meta tools.MultiEditResponseMetadata, totalEdits, width int, expanded bool) string {
-	bodyWidth := width - toolBodyLeftPaddingTotal
-
-	formatter := common.DiffFormatter(sty).
-		Before(file, meta.OldContent).
-		After(file, meta.NewContent).
-		Width(bodyWidth)
-
-	// Use split view for wide terminals.
-	if width > maxTextWidth {
-		formatter = formatter.Split()
-	}
-
-	formatted, hidden := renderToolDiff(formatter, expanded)
-	if hidden > 0 {
-		truncMsg := sty.Tool.DiffTruncation.
-			Width(bodyWidth).
-			Render(fmt.Sprintf(assistantMessageTruncateFormat, hidden))
-		formatted = truncMsg + "\n" + formatted
-	}
-
-	// Add failed edits note if any exist.
-	if len(meta.EditsFailed) > 0 {
-		noteTag := sty.Tool.NoteTag.Render("Note")
-		noteMsg := fmt.Sprintf("%d of %d edits succeeded", meta.EditsApplied, totalEdits)
-		note := fmt.Sprintf("%s %s", noteTag, sty.Tool.NoteMessage.Render(noteMsg))
-		formatted = formatted + "\n\n" + note
-	}
-
-	return sty.Tool.Body.Render(formatted)
 }
 
 // roundedTree styles a tool tree so multiline children stay aligned: the
@@ -1548,7 +1599,7 @@ func (t *baseToolMessageItem) formatParametersForCopy() string {
 		var params tools.ViewParams
 		if json.Unmarshal([]byte(t.toolCall.Input), &params) == nil {
 			var parts []string
-			parts = append(parts, fmt.Sprintf("**File:** %s", fsext.PrettyPath(params.FilePath)))
+			parts = append(parts, fmt.Sprintf("**File:** %s", fsext.PrettyPathIn(params.FilePath, t.workingDir)))
 			if params.Limit > 0 {
 				parts = append(parts, fmt.Sprintf("**Limit:** %d", params.Limit))
 			}
@@ -1557,23 +1608,19 @@ func (t *baseToolMessageItem) formatParametersForCopy() string {
 			}
 			return strings.Join(parts, "\n")
 		}
-	case tools.EditToolName:
+	case tools.EditToolName, tools.MultiEditToolName:
 		var params tools.EditParams
 		if json.Unmarshal([]byte(t.toolCall.Input), &params) == nil {
-			return fmt.Sprintf("**File:** %s", fsext.PrettyPath(params.FilePath))
-		}
-	case tools.MultiEditToolName:
-		var params tools.MultiEditParams
-		if json.Unmarshal([]byte(t.toolCall.Input), &params) == nil {
-			var parts []string
-			parts = append(parts, fmt.Sprintf("**File:** %s", fsext.PrettyPath(params.FilePath)))
-			parts = append(parts, fmt.Sprintf("**Edits:** %d", len(params.Edits)))
-			return strings.Join(parts, "\n")
+			file := fmt.Sprintf("**File:** %s", fsext.PrettyPathIn(params.FilePath, t.workingDir))
+			if len(params.Edits) > 0 {
+				return fmt.Sprintf("%s\n**Edits:** %d", file, len(params.Edits))
+			}
+			return file
 		}
 	case tools.WriteToolName:
 		var params tools.WriteParams
 		if json.Unmarshal([]byte(t.toolCall.Input), &params) == nil {
-			return fmt.Sprintf("**File:** %s", fsext.PrettyPath(params.FilePath))
+			return fmt.Sprintf("**File:** %s", fsext.PrettyPathIn(params.FilePath, t.workingDir))
 		}
 	case tools.FetchToolName:
 		var params tools.FetchParams
@@ -1611,7 +1658,7 @@ func (t *baseToolMessageItem) formatParametersForCopy() string {
 			var parts []string
 			parts = append(parts, fmt.Sprintf("**Pattern:** %s", params.Pattern))
 			if params.Path != "" {
-				parts = append(parts, fmt.Sprintf("**Path:** %s", params.Path))
+				parts = append(parts, fmt.Sprintf("**Path:** %s", fsext.PrettyPathIn(params.Path, t.workingDir)))
 			}
 			if params.Include != "" {
 				parts = append(parts, fmt.Sprintf("**Include:** %s", params.Include))
@@ -1627,7 +1674,7 @@ func (t *baseToolMessageItem) formatParametersForCopy() string {
 			var parts []string
 			parts = append(parts, fmt.Sprintf("**Pattern:** %s", params.Pattern))
 			if params.Path != "" {
-				parts = append(parts, fmt.Sprintf("**Path:** %s", params.Path))
+				parts = append(parts, fmt.Sprintf("**Path:** %s", fsext.PrettyPathIn(params.Path, t.workingDir)))
 			}
 			return strings.Join(parts, "\n")
 		}
@@ -1638,14 +1685,14 @@ func (t *baseToolMessageItem) formatParametersForCopy() string {
 			if path == "" {
 				path = "."
 			}
-			return fmt.Sprintf("**Path:** %s", fsext.PrettyPath(path))
+			return fmt.Sprintf("**Path:** %s", fsext.PrettyPathIn(path, t.workingDir))
 		}
 	case tools.DownloadToolName:
 		var params tools.DownloadParams
 		if json.Unmarshal([]byte(t.toolCall.Input), &params) == nil {
 			var parts []string
 			parts = append(parts, fmt.Sprintf("**URL:** %s", params.URL))
-			parts = append(parts, fmt.Sprintf("**File Path:** %s", fsext.PrettyPath(params.FilePath)))
+			parts = append(parts, fmt.Sprintf("**File Path:** %s", fsext.PrettyPathIn(params.FilePath, t.workingDir)))
 			if params.Timeout > 0 {
 				parts = append(parts, fmt.Sprintf("**Timeout:** %s", (time.Duration(params.Timeout)*time.Second).String()))
 			}
@@ -1733,10 +1780,8 @@ func (t *baseToolMessageItem) formatResultForCopy() string {
 		return t.formatBashResultForCopy()
 	case tools.ViewToolName:
 		return t.formatViewResultForCopy()
-	case tools.EditToolName:
+	case tools.EditToolName, tools.MultiEditToolName:
 		return t.formatEditResultForCopy()
-	case tools.MultiEditToolName:
-		return t.formatMultiEditResultForCopy()
 	case tools.WriteToolName:
 		return t.formatWriteResultForCopy()
 	case tools.FetchToolName:
@@ -1765,11 +1810,7 @@ func (t *baseToolMessageItem) formatBashResultForCopy() string {
 		json.Unmarshal([]byte(t.result.Metadata), &meta)
 	}
 
-	output := meta.Output
-	if output == "" && t.result.Content != tools.BashNoOutput {
-		output = t.result.Content
-	}
-
+	output := tools.BashDisplayOutput(t.result.Content, meta)
 	if output == "" {
 		return ""
 	}
@@ -1788,8 +1829,9 @@ func (t *baseToolMessageItem) formatViewResultForCopy() string {
 		json.Unmarshal([]byte(t.result.Metadata), &meta)
 	}
 
-	if meta.Content == "" {
-		return t.result.Content
+	content, ok := tools.ViewFileContent(t.result.Content, meta)
+	if !ok {
+		return content
 	}
 
 	lang := ""
@@ -1835,7 +1877,7 @@ func (t *baseToolMessageItem) formatViewResultForCopy() string {
 	} else {
 		result.WriteString("```\n")
 	}
-	result.WriteString(meta.Content)
+	result.WriteString(content)
 	result.WriteString("\n```")
 
 	return result.String()
@@ -1860,12 +1902,12 @@ func (t *baseToolMessageItem) formatEditResultForCopy() string {
 
 	var result strings.Builder
 
-	if meta.OldContent != "" || meta.NewContent != "" {
+	if meta.Diff != "" || meta.OldContent != "" || meta.NewContent != "" {
 		fileName := params.FilePath
 		if fileName != "" {
-			fileName = fsext.PrettyPath(fileName)
+			fileName = fsext.PrettyPathIn(fileName, t.workingDir)
 		}
-		diffContent, additions, removals := diff.GenerateDiff(meta.OldContent, meta.NewContent, fileName)
+		diffContent, additions, removals := editDiffForCopy(fileName, meta.Diff, meta.OldContent, meta.NewContent, meta.Additions, meta.Removals)
 
 		fmt.Fprintf(&result, "Changes: +%d -%d\n", additions, removals)
 		result.WriteString("```diff\n")
@@ -1876,38 +1918,14 @@ func (t *baseToolMessageItem) formatEditResultForCopy() string {
 	return result.String()
 }
 
-// formatMultiEditResultForCopy formats multi-edit tool results for clipboard.
-func (t *baseToolMessageItem) formatMultiEditResultForCopy() string {
-	if t.result == nil || t.result.Metadata == "" {
-		if t.result != nil {
-			return t.result.Content
-		}
-		return ""
+// editDiffForCopy returns the unified diff of an edit to fileName and its
+// counts, labelled as diff.GenerateDiff labels it, from the diff the result
+// keeps or, in sessions saved before that, the whole file before and after.
+func editDiffForCopy(fileName, patch, oldContent, newContent string, additions, removals int) (string, int, int) {
+	if patch == "" {
+		return diff.GenerateDiff(oldContent, newContent, fileName)
 	}
-
-	var meta tools.MultiEditResponseMetadata
-	if json.Unmarshal([]byte(t.result.Metadata), &meta) != nil {
-		return t.result.Content
-	}
-
-	var params tools.MultiEditParams
-	json.Unmarshal([]byte(t.toolCall.Input), &params)
-
-	var result strings.Builder
-	if meta.OldContent != "" || meta.NewContent != "" {
-		fileName := params.FilePath
-		if fileName != "" {
-			fileName = fsext.PrettyPath(fileName)
-		}
-		diffContent, additions, removals := diff.GenerateDiff(meta.OldContent, meta.NewContent, fileName)
-
-		fmt.Fprintf(&result, "Changes: +%d -%d\n", additions, removals)
-		result.WriteString("```diff\n")
-		result.WriteString(diffContent)
-		result.WriteString("\n```")
-	}
-
-	return result.String()
+	return diff.Relabel(patch, fileName), additions, removals
 }
 
 // formatWriteResultForCopy formats write tool results for clipboard.
@@ -1959,7 +1977,7 @@ func (t *baseToolMessageItem) formatWriteResultForCopy() string {
 	}
 
 	var result strings.Builder
-	fmt.Fprintf(&result, "File: %s\n", fsext.PrettyPath(params.FilePath))
+	fmt.Fprintf(&result, "File: %s\n", fsext.PrettyPathIn(params.FilePath, t.workingDir))
 	if lang != "" {
 		fmt.Fprintf(&result, "```%s\n", lang)
 	} else {
@@ -2058,6 +2076,25 @@ func (t *baseToolMessageItem) formatAgentResultForCopy() string {
 	}
 
 	return result.String()
+}
+
+// renderedToolName is the tool a call is drawn as when a merged tool does
+// what a retired one did: job_output without a shell_id lists jobs, as
+// job_list did, and fetch with a file_path saves a file, as download did.
+func renderedToolName(toolCall message.ToolCall) string {
+	switch toolCall.Name {
+	case tools.JobOutputToolName:
+		var params tools.JobOutputParams
+		if json.Unmarshal([]byte(toolCall.Input), &params) == nil && params.ShellID == "" {
+			return tools.JobListToolName
+		}
+	case tools.FetchToolName:
+		var params tools.FetchParams
+		if json.Unmarshal([]byte(toolCall.Input), &params) == nil && params.FilePath != "" {
+			return tools.DownloadToolName
+		}
+	}
+	return toolCall.Name
 }
 
 // prettifyToolName returns a human-readable name for tool names.

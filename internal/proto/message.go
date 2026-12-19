@@ -173,6 +173,7 @@ type ToolResult struct {
 	MIMEType   string `json:"mime_type,omitempty"`
 	Metadata   string `json:"metadata"`
 	IsError    bool   `json:"is_error"`
+	Outcome    string `json:"outcome,omitempty"`
 	// FinishedAtMs is when this reply was recorded, in Unix milliseconds.
 	FinishedAtMs int64 `json:"finished_at_ms,omitempty"`
 }
@@ -238,7 +239,7 @@ func (m *Message) UnmarshalJSON(data []byte) error {
 		Alias: (*Alias)(m),
 	}
 
-	if err := json.Unmarshal(data, &aux); err != nil {
+	if err := json.Unmarshal(data, aux); err != nil {
 		return err
 	}
 
@@ -343,11 +344,6 @@ func (m *Message) FinishReason() FinishReason {
 		}
 	}
 	return ""
-}
-
-// IsThinking returns true if the message is currently in a thinking state.
-func (m *Message) IsThinking() bool {
-	return m.ReasoningContent().Thinking != "" && m.Content().Text == "" && !m.IsFinished()
 }
 
 // AppendContent appends text to the text content part.
@@ -725,7 +721,7 @@ func (a *Attachment) UnmarshalJSON(data []byte) error {
 	}{
 		Alias: (*Alias)(a),
 	}
-	if err := json.Unmarshal(data, &aux); err != nil {
+	if err := json.Unmarshal(data, aux); err != nil {
 		return err
 	}
 	content, err := base64.StdEncoding.DecodeString(aux.Content)

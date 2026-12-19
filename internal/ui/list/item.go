@@ -3,6 +3,7 @@ package list
 import (
 	"strings"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -22,19 +23,6 @@ type Item interface {
 	// (via Versioned.Bump) on every state change that would alter
 	// the rendered output.
 	Version() uint64
-}
-
-// NoGapItem is an optional [Item] extension. When two adjacent items both
-// implement it and report NoGap, the list drops the inter-item gap row
-// between that pair; the gap to any other neighbor stays. This lets tight
-// clusters of related items render as one block while everything else
-// keeps its separation.
-type NoGapItem interface {
-	Item
-
-	// NoGap reports whether the item prefers no gap row between itself
-	// and an adjacent item that also reports NoGap.
-	NoGap() bool
 }
 
 // Versioned is a tiny embeddable helper that satisfies Item.Version()
@@ -107,11 +95,30 @@ type HeightStable interface {
 	HeightStable() bool
 }
 
+// ImageItem is implemented by items that show pictures.
+type ImageItem interface {
+	// Images returns the item's pictures as last rendered at the given
+	// width, placed relative to the item's top-left cell.
+	Images(width int) []tea.Image
+}
+
 // MouseClickable represents an item that can handle mouse click events.
 type MouseClickable interface {
 	// HandleMouseClick processes a mouse click event at the given coordinates.
 	// It returns true if the event was handled, false otherwise.
 	HandleMouseClick(btn ansi.MouseButton, x, y int) bool
+}
+
+// MouseClickCommandable represents an item that can handle mouse click
+// events and produce a command, such as opening a hyperlink in the
+// browser. When the returned command is non-nil, the chat click dispatcher
+// suppresses the generic expansion toggle, so acting on a discrete
+// clickable region never also toggles the item.
+type MouseClickCommandable interface {
+	// HandleMouseClickCmd processes a mouse click event at the given
+	// coordinates. It returns whether the event was handled and an
+	// optional command to execute.
+	HandleMouseClickCmd(btn ansi.MouseButton, x, y int) (bool, tea.Cmd)
 }
 
 // SpacerItem is a spacer item that adds vertical space in the list.

@@ -244,6 +244,7 @@ func Load(ctx context.Context, workingDir, dataDir string, debug bool) (*ConfigS
 	// The CRUSH_DATA_DIR env var overrides the per-project data directory
 	// when no --data-dir flag is given. Relative paths resolve against the
 	// working directory, like the data_directory config option.
+	// Config env blocks never set it, so one project can't move another's.
 	dataDir = cmp.Or(dataDir, os.Getenv("CRUSH_DATA_DIR"))
 
 	// Migrate deprecated disable_notifications before loading config.
@@ -308,6 +309,10 @@ func Load(ctx context.Context, workingDir, dataDir string, debug bool) (*ConfigS
 		return nil, fmt.Errorf("invalid default mode configuration: %w", err)
 	}
 
+	if err := cfg.ValidateAutoSummarizeThreshold(); err != nil {
+		return nil, fmt.Errorf("invalid auto-summarize configuration: %w", err)
+	}
+
 	if !isInsideWorktree(workingDir) {
 		const depth = 2
 		const items = 100
@@ -339,21 +344,16 @@ func Load(ctx context.Context, workingDir, dataDir string, debug bool) (*ConfigS
 	}
 	store.knownProviders, store.providerGens = providers, gens
 
-	env := env.New()
-	// Configure providers
-	valueResolver := NewShellVariableResolver(env, WithWorkingDir(workingDir))
-	store.resolver = valueResolver
+	envVars, resolver, providerEnv, providerResolver := cfg.resolveEnvironment(workingDir)
+	store.envVars, store.resolver = envVars, resolver
+	store.configuredFromFile = configuredFromFiles(cfg)
 
 	// Hold writeMu during initial load to prevent configureProviders
 	// from triggering auto-reload via RemoveConfigField.
 	store.writeMu.Lock()
 	defer store.writeMu.Unlock()
 
-	// Apply top-level env vars before configuring providers so variables
-	// like AWS_PROFILE are visible to the AWS SDK credential chain.
-	cfg.applyEnv(valueResolver)
-
-	if err := cfg.configureProviders(ctx, store, env, valueResolver, store.knownProviders); err != nil {
+	if err := cfg.configureProviders(ctx, store, providerEnv, providerResolver, store.knownProviders); err != nil {
 		return nil, fmt.Errorf("failed to configure providers: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
@@ -424,38 +424,8 @@ func mustMarshalConfig(cfg *Config) []byte {
 	return data
 }
 
-func PushPopCrushEnv() func() {
-	var found []string
-	for _, ev := range os.Environ() {
-		if strings.HasPrefix(ev, "CRUSH_") {
-			pair := strings.SplitN(ev, "=", 2)
-			if len(pair) != 2 {
-				continue
-			}
-			found = append(found, strings.TrimPrefix(pair[0], "CRUSH_"))
-		}
-	}
-	backups := make(map[string]string)
-	for _, ev := range found {
-		backups[ev] = os.Getenv(ev)
-	}
-
-	for _, ev := range found {
-		os.Setenv(ev, os.Getenv("CRUSH_"+ev))
-	}
-
-	restore := func() {
-		for k, v := range backups {
-			os.Setenv(k, v)
-		}
-	}
-	return restore
-}
-
 func (c *Config) configureProviders(ctx context.Context, store *ConfigStore, env env.Env, resolver VariableResolver, knownProviders []catwalk.Provider) error {
 	knownProviderNames := make(map[string]bool)
-	restore := PushPopCrushEnv()
-	defer restore()
 
 	// When disable_default_providers is enabled, skip all default/embedded
 	// providers entirely. Users must fully specify any providers they want.
@@ -540,6 +510,11 @@ func (c *Config) configureProviders(ctx context.Context, store *ConfigStore, env
 		prepared.Type = p.Type
 		prepared.Models = p.Models
 		prepared.ExtraHeaders = headers
+		affinityHeader, err := resolveSessionAffinityHeader(string(p.ID), config.SessionAffinityHeader, p.SessionAffinityHeader)
+		if err != nil {
+			return err
+		}
+		prepared.SessionAffinityHeader = affinityHeader
 		if prepared.ExtraParams == nil {
 			prepared.ExtraParams = make(map[string]string)
 		}
@@ -592,6 +567,9 @@ func (c *Config) configureProviders(ctx context.Context, store *ConfigStore, env
 					c.Providers.Del(string(p.ID))
 				}
 				continue
+			}
+			if prepared.APIKey == "" {
+				prepared.APIKey = env.Get("AWS_BEARER_TOKEN_BEDROCK")
 			}
 		case catwalk.InferenceProvider("hyper"):
 			if apiKey := env.Get("HYPER_API_KEY"); apiKey != "" {
@@ -776,6 +754,12 @@ func (c *Config) configureProviders(ctx context.Context, store *ConfigStore, env
 			providerConfig.ExtraHeaders[k] = resolved
 		}
 
+		affinityHeader, err := resolveSessionAffinityHeader(id, providerConfig.SessionAffinityHeader, "")
+		if err != nil {
+			return err
+		}
+		providerConfig.SessionAffinityHeader = affinityHeader
+
 		if err := prepareDeclaredSpecs(id, &providerConfig, resolver); err != nil {
 			return err
 		}
@@ -862,25 +846,6 @@ func prepareGateway(id string, pc *ProviderConfig) error {
 	return nil
 }
 
-// applyEnv sets top-level env vars from the config. Keys are sorted for
-// deterministic ordering so that vars referencing other vars via the
-// value resolver produce consistent results.
-func (c *Config) applyEnv(resolver VariableResolver) {
-	keys := make([]string, 0, len(c.Env))
-	for k := range c.Env {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	for _, k := range keys {
-		resolved, err := resolver.ResolveValue(c.Env[k])
-		if err != nil {
-			slog.Warn("Skipping env var due to resolution failure.", "key", k, "value", c.Env[k], "error", err)
-			continue
-		}
-		os.Setenv(k, resolved)
-	}
-}
-
 // NormalizeOptions allocates Options and Options.TUI and fills in the option
 // defaults the UI relies on, so readers can dereference them without guarding.
 // Configs loaded from disk get this via setDefaults; configs arriving over the
@@ -901,10 +866,14 @@ func (c *Config) NormalizeOptions() {
 	if c.Options.TUI.ExitBanner == "" {
 		c.Options.TUI.ExitBanner = ExitBannerDefault
 	}
+	if c.Options.TUI.Timestamps == "" {
+		c.Options.TUI.Timestamps = TimestampFormat24Hour
+	}
 }
 
 func (c *Config) setDefaults(workingDir, dataDir string) {
 	c.NormalizeOptions()
+	c.upgradeRetiredToolNames()
 	if len(c.Options.GlobalContextPaths) == 0 {
 		crushConfigDir := filepath.Dir(GlobalConfig())
 		c.Options.GlobalContextPaths = []string{
@@ -1355,7 +1324,8 @@ func loadFromConfigPaths(ctx context.Context, configPaths []string) (*Config, []
 		dir := filepath.Dir(path)
 		before := len(configs)
 		if isShellConfig(path) {
-			jsonBytes, err := shellconfig.LoadShellConfig(ctx, path, data)
+			// Without Crush's exports, or a reload would not see them as exports.
+			jsonBytes, err := shellconfig.LoadShellConfig(ctx, path, data, startEnviron())
 			if err != nil {
 				return nil, nil, fmt.Errorf("failed to load shell config %s: %w", path, err)
 			}
@@ -1859,6 +1829,18 @@ func (c *Config) ValidateDefaultMode() error {
 	}
 }
 
+// ValidateAutoSummarizeThreshold rejects thresholds outside 1-99 percent, so
+// a typo fails at startup instead of summarizing every turn or never.
+func (c *Config) ValidateAutoSummarizeThreshold() error {
+	if c.Options == nil || c.Options.AutoSummarizeThreshold == nil {
+		return nil
+	}
+	if p := *c.Options.AutoSummarizeThreshold; p < 1 || p > 99 {
+		return fmt.Errorf("auto_summarize_threshold %d is out of range, expected a percentage between 1 and 99", p)
+	}
+	return nil
+}
+
 // ValidatePromptNames rejects any key in prompts that is not a built-in
 // prompt name. Config files and the --prompt flag both go through it.
 func ValidatePromptNames(prompts PromptPaths) error {
@@ -1895,6 +1877,11 @@ var customToolParam = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 // A tool that only carries overrides, such as a crushrc turning off a tool
 // whose plugin is gone, is dropped with a warning instead.
 func (c *Config) ValidateCustomTools() error {
+	for _, name := range c.Options.EnabledTools {
+		if !slices.Contains(optInToolNames, name) {
+			slog.Warn("Ignoring enabled_tools entry that is not an opt-in tool", "tool", name, "opt_in", strings.Join(optInToolNames, ", "))
+		}
+	}
 	builtin := allToolNames()
 	for name, t := range c.CustomTools {
 		if overridesOnly(t) {

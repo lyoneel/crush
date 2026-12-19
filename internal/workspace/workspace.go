@@ -13,16 +13,17 @@ import (
 	"charm.land/catwalk/v3/pkg/catwalk"
 	mcptools "github.com/charmbracelet/crush/internal/agent/tools/mcp"
 	"github.com/charmbracelet/crush/internal/commands"
+	"github.com/charmbracelet/crush/internal/compaction"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/history"
 	"github.com/charmbracelet/crush/internal/lsp"
 	"github.com/charmbracelet/crush/internal/message"
-	"github.com/charmbracelet/crush/internal/oauth"
 	"github.com/charmbracelet/crush/internal/permission"
 	"github.com/charmbracelet/crush/internal/proto"
 	"github.com/charmbracelet/crush/internal/question"
 	"github.com/charmbracelet/crush/internal/session"
 	"github.com/charmbracelet/crush/internal/skills"
+	"github.com/charmbracelet/crush/internal/usage"
 )
 
 // Reasons the coder agent may be unavailable, returned by
@@ -142,7 +143,7 @@ type Workspace interface {
 	CreateSession(ctx context.Context, title string) (session.Session, error)
 	GetSession(ctx context.Context, sessionID string) (session.Session, error)
 	ListSessions(ctx context.Context) ([]session.Session, error)
-	SaveSession(ctx context.Context, sess session.Session) (session.Session, error)
+	RenameSession(ctx context.Context, sessionID, title string) (session.Session, error)
 	DeleteSession(ctx context.Context, sessionID string) error
 	CreateAgentToolSessionID(messageID, toolCallID string) string
 	ParseAgentToolSessionID(sessionID string) (messageID string, toolCallID string, ok bool)
@@ -190,7 +191,14 @@ type Workspace interface {
 	AgentRunningBackgroundJobs(sessionID string) int
 	AgentClearQueue(sessionID string)
 	AgentSetMain(agentID string) error
-	AgentSummarize(ctx context.Context, sessionID string) error
+	AgentSummarize(ctx context.Context, sessionID, instructions string) error
+	// AgentRestoreSummarize undoes the session's most recent compaction,
+	// bringing back the messages its checkpoint replaced.
+	AgentRestoreSummarize(ctx context.Context, sessionID string) error
+	// AgentSummarizePreview writes a checkpoint the user can accept or discard.
+	AgentSummarizePreview(ctx context.Context, sessionID, instructions string) (compaction.Preview, error)
+	AgentConfirmSummarize(ctx context.Context, sessionID string, preview compaction.Preview) error
+	AgentDiscardSummarize(ctx context.Context, sessionID, checkpointID string) error
 	UpdateAgentModel(ctx context.Context) error
 	SetSessionModel(ctx context.Context, sessionID string, model config.SelectedModel) error
 	// AgentSessionStatus reports whether a session is busy and the model
@@ -245,6 +253,12 @@ type Workspace interface {
 	// is pending.
 	SSHRespond(id, secret string) bool
 	SSHCancel(id string) bool
+	// Terminal
+	//
+	// PersistShellCommand stores a user-run shell command result as a user
+	// message, like bang-mode commands. Remote workspaces send it to the
+	// server, where the session database lives.
+	PersistShellCommand(ctx context.Context, sessionID, command, output string, exitCode int) error
 
 	// FileTracker
 	FileTrackerRecordRead(ctx context.Context, sessionID, path string)
@@ -274,8 +288,14 @@ type Workspace interface {
 	SetConfigField(scope config.Scope, key string, value any) error
 	SetConfigFields(scope config.Scope, fields map[string]any) error
 	RemoveConfigField(scope config.Scope, key string) error
-	ImportCopilot() (*oauth.Token, bool)
+	ImportCopilot() bool
 	RefreshOAuthToken(ctx context.Context, scope config.Scope, providerID string) error
+
+	// Reads that need the real credential, which a client's config has redacted; in client mode the server does them.
+	ProviderUsage(ctx context.Context, providerID string) ([]usage.Meter, error)
+	HyperCredits(ctx context.Context) (credits *int, ok bool, err error)
+	HyperBalance() *int
+	KnownProviders() ([]catwalk.Provider, error)
 
 	// Project lifecycle
 	ProjectNeedsInitialization() (bool, error)
@@ -286,9 +306,11 @@ type Workspace interface {
 
 	// MCP operations (server-side in client mode)
 	MCPGetStates() map[string]mcptools.ClientInfo
-	MCPRefreshPrompts(ctx context.Context, name string)
-	MCPRefreshResources(ctx context.Context, name string)
-	RefreshMCPTools(ctx context.Context, name string)
+	// MCPResources lists the MCP resources by server, for completions.
+	MCPResources() map[string][]*mcptools.Resource
+	MCPRefreshPrompts(ctx context.Context, name string) error
+	MCPRefreshResources(ctx context.Context, name string) error
+	RefreshMCPTools(ctx context.Context, name string) error
 	ReadMCPResource(ctx context.Context, name, uri string) ([]MCPResourceContents, error)
 	ListMCPPrompts(ctx context.Context) ([]commands.MCPPrompt, error)
 	GetMCPPrompt(clientID, promptID string, args map[string]string) (string, error)

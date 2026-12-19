@@ -9,6 +9,7 @@ import (
 
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/logout"
+	"github.com/charmbracelet/crush/internal/ui/keyhint"
 	"github.com/charmbracelet/crush/internal/workspace"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
@@ -68,6 +69,10 @@ crush logout grok
 			return err
 		}
 		defer cleanup()
+
+		// The confirmation and picker TUIs show key hints too, so they honor
+		// the same option as the main one.
+		keyhint.Configure(ws.Config())
 
 		cfg := ws.Config()
 		progressEnabled := cfg.Options.Progress == nil || *cfg.Options.Progress
@@ -153,8 +158,8 @@ func logoutDisplayName(cfg *config.Config, provider string) string {
 // that mirrors its access token.
 func logoutConfiguredProvider(ws workspace.Workspace, provider string) error {
 	if err := cmp.Or(
-		ws.RemoveConfigField(config.ScopeGlobal, fmt.Sprintf("providers.%s.oauth", provider)),
-		ws.RemoveConfigField(config.ScopeGlobal, fmt.Sprintf("providers.%s.api_key", provider)),
+		ws.RemoveConfigField(config.ScopeGlobal, config.ProviderPath(provider, "oauth")),
+		ws.RemoveConfigField(config.ScopeGlobal, config.ProviderPath(provider, "api_key")),
 	); err != nil {
 		return err
 	}

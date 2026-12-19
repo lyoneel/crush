@@ -101,14 +101,13 @@ type Models struct {
 	modelType ModelType
 
 	keyMap struct {
-		Tab        key.Binding
-		UpDown     key.Binding
-		Select     key.Binding
-		SelectBoth key.Binding
-		Edit       key.Binding
-		Next       key.Binding
-		Previous   key.Binding
-		Close      key.Binding
+		Tab      key.Binding
+		UpDown   key.Binding
+		Select   key.Binding
+		Edit     key.Binding
+		Next     key.Binding
+		Previous key.Binding
+		Close    key.Binding
 	}
 	list     *ModelsList
 	input    textinput.Model
@@ -149,10 +148,6 @@ func NewModels(com *common.Common, isOnboarding bool) (*Models, error) {
 	m.keyMap.Select = key.NewBinding(
 		key.WithKeys("enter", "ctrl+y"),
 		key.WithHelp("enter", "confirm"),
-	)
-	m.keyMap.SelectBoth = key.NewBinding(
-		key.WithKeys("shift+enter"),
-		key.WithHelp("shift+enter", "select both"),
 	)
 	m.keyMap.Edit = key.NewBinding(
 		key.WithKeys("ctrl+e"),
@@ -222,7 +217,7 @@ func (m *Models) HandleMsg(msg tea.Msg) Action {
 				m.list.SelectNext()
 			}
 			m.list.ScrollToSelected()
-		case key.Matches(msg, m.keyMap.Select, m.keyMap.SelectBoth, m.keyMap.Edit):
+		case key.Matches(msg, m.keyMap.Select, m.keyMap.Edit):
 			selectedItem := m.list.SelectedItem()
 			if selectedItem == nil {
 				break
@@ -234,14 +229,12 @@ func (m *Models) HandleMsg(msg tea.Msg) Action {
 			}
 
 			isEdit := key.Matches(msg, m.keyMap.Edit)
-			isShiftSelect := !isEdit && key.Matches(msg, m.keyMap.SelectBoth)
 
 			return ActionSelectModel{
 				Provider:       modelItem.prov,
 				Model:          modelItem.SelectedModel(),
 				ModelType:      modelItem.SelectedModelType(),
 				ReAuthenticate: isEdit,
-				ApplyBoth:      isShiftSelect,
 			}
 		case key.Matches(msg, m.keyMap.Tab):
 			if m.isOnboarding {
@@ -415,7 +408,7 @@ func (m *Models) ShortHelp() []key.Binding {
 	}
 	edit := m.keyMap.Edit
 	edit.SetEnabled(m.isSelectedConfigured())
-	return dialogHelp(m.keyMap.Select, m.keyMap.Close, m.keyMap.UpDown, m.keyMap.Tab, m.keyMap.SelectBoth, edit)
+	return dialogHelp(m.keyMap.Select, m.keyMap.Close, m.keyMap.UpDown, m.keyMap.Tab, edit)
 }
 
 // FullHelp returns the full help view.
@@ -452,7 +445,7 @@ func (m *Models) setProviderItems() error {
 
 	// A stale catalog must not keep this dialog from opening: it is the
 	// only way for the user to choose a model.
-	knownProviders, err := config.Providers(cfg)
+	knownProviders, err := m.com.Workspace.KnownProviders()
 	if err != nil {
 		if len(knownProviders) == 0 {
 			return fmt.Errorf("failed to get providers: %w", err)

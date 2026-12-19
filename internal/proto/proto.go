@@ -35,6 +35,8 @@ type Workspace struct {
 	Version        string                  `json:"version,omitempty"`
 	ClientID       string                  `json:"client_id,omitempty"`
 	Config         *config.Config          `json:"config,omitempty"`
+	// ProtocolVersion is the server's [ProtocolVersion]; older servers omit it.
+	ProtocolVersion int `json:"protocol_version,omitempty"`
 	// ShouldOnboard reports whether the client should show the
 	// interactive onboarding flow. It stays true for a fresh install even
 	// when environment credentials already make a provider usable.
@@ -84,6 +86,37 @@ type UpdateAvailable struct {
 type ClientSession struct {
 	ClientID  string `json:"client_id"`
 	SessionID string `json:"session_id"`
+}
+
+// ResyncReason says why a resumed event stream could not replay the
+// events a client missed.
+type ResyncReason string
+
+const (
+	// ResyncReasonInvalidID means the resume id is not an event id.
+	ResyncReasonInvalidID ResyncReason = "invalid_id"
+	// ResyncReasonEpochMismatch means the resume id was issued by
+	// another workspace instance, such as before the server restarted.
+	ResyncReasonEpochMismatch ResyncReason = "epoch_mismatch"
+	// ResyncReasonUnknownID means the resume id is ahead of every event
+	// of this workspace instance.
+	ResyncReasonUnknownID ResyncReason = "unknown_id"
+	// ResyncReasonExpired means events after the resume id have fallen
+	// out of the server's buffer.
+	ResyncReasonExpired ResyncReason = "expired"
+	// ResyncReasonGap means the server lost events after the resume id.
+	ResyncReasonGap ResyncReason = "gap"
+)
+
+// Resync is the payload of a resync event, the first event of a resumed
+// stream whose missed events cannot be replayed. The client must re-read
+// the state it shows; live events follow. LastEventID is the id of the
+// latest workspace event when the stream attached, or empty if there was
+// none: the client is positioned there, and its next live event follows
+// it.
+type Resync struct {
+	Reason      ResyncReason `json:"reason"`
+	LastEventID string       `json:"last_event_id,omitempty"`
 }
 
 // CurrentSession is the request body for the per-client
@@ -418,6 +451,42 @@ type SSHNotification struct {
 	RequestID string `json:"request_id"`
 }
 
+// TerminalCall is the SSE wire format for an interactive terminal action
+// the agent asks a client to run: terminals open on the machine of the
+// user's TUI, not the server's. Only the client named by ClientID
+// receives it. A call with Op "cancel" withdraws the call with its ID.
+type TerminalCall struct {
+	ID         string          `json:"id"`
+	ClientID   string          `json:"client_id"`
+	SessionID  string          `json:"session_id"`
+	ToolCallID string          `json:"tool_call_id"`
+	Op         string          `json:"op"`
+	Params     json.RawMessage `json:"params,omitempty"`
+}
+
+// TerminalResult is the wire format for a client's answer to a
+// TerminalCall, sent from client to server via REST.
+type TerminalResult struct {
+	CallID   string `json:"call_id"`
+	Content  string `json:"content"`
+	Metadata string `json:"metadata,omitempty"`
+	IsError  bool   `json:"is_error,omitempty"`
+}
+
+// TerminalResponse is the server's response to a TerminalResult.
+type TerminalResponse struct {
+	Resolved bool `json:"resolved"`
+}
+
+// ShellCommandRecord is the wire format for storing a shell command the
+// user ran on the client's machine, such as an interactive terminal
+// session, as a message in the session.
+type ShellCommandRecord struct {
+	Command  string `json:"command"`
+	Output   string `json:"output"`
+	ExitCode int    `json:"exit_code"`
+}
+
 // PermissionSetModeRequest represents a request to set the permission mode.
 type PermissionSetModeRequest struct {
 	Mode WorkspacePermissionMode `json:"mode"`
@@ -491,7 +560,7 @@ func (e *LSPEvent) UnmarshalJSON(data []byte) error {
 	}{
 		Alias: Alias(*e),
 	}
-	if err := json.Unmarshal(data, &aux); err != nil {
+	if err := json.Unmarshal(data, aux); err != nil {
 		return err
 	}
 	*e = LSPEvent(aux.Alias)
@@ -545,7 +614,7 @@ func (i *LSPClientInfo) UnmarshalJSON(data []byte) error {
 	}{
 		Alias: Alias(*i),
 	}
-	if err := json.Unmarshal(data, &aux); err != nil {
+	if err := json.Unmarshal(data, aux); err != nil {
 		return err
 	}
 	*i = LSPClientInfo(aux.Alias)

@@ -10,6 +10,7 @@ import (
 	"charm.land/catwalk/v3/pkg/catwalk"
 	"charm.land/fantasy"
 	"github.com/charmbracelet/crush/internal/agent/hyper"
+	"github.com/charmbracelet/crush/internal/agent/tools/mcp"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/csync"
 	"github.com/charmbracelet/crush/internal/message"
@@ -135,6 +136,7 @@ func prismCostTestModel(languageModel fantasy.LanguageModel) (Model, *config.Con
 func newPrismCostTestAgent(env fakeEnv, languageModel fantasy.LanguageModel) *sessionAgent {
 	model, store := prismCostTestModel(languageModel)
 	return NewSessionAgent(SessionAgentOptions{
+		MCP:          mcp.NewManager(nil),
 		Models:       fixedModels(model, model),
 		SystemPrompt: "test prompt",
 		Sessions:     env.sessions,
@@ -250,7 +252,7 @@ func TestSummarizeCapturesPrismModel(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, agent.Summarize(ctx, sess.ID, agent.Model(), fantasy.ProviderOptions{}, nil))
+	require.NoError(t, agent.Summarize(ctx, sess.ID, agent.Model(), "", fantasy.ProviderOptions{}, nil))
 
 	updated, err := env.sessions.Get(ctx, sess.ID)
 	require.NoError(t, err)

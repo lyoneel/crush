@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/crush/internal/app"
 	"github.com/charmbracelet/crush/internal/backend"
 	"github.com/charmbracelet/crush/internal/history"
+	"github.com/charmbracelet/crush/internal/lsp"
 	"github.com/charmbracelet/crush/internal/message"
 	"github.com/charmbracelet/crush/internal/permission"
 	"github.com/charmbracelet/crush/internal/pinentry"
@@ -22,6 +23,7 @@ import (
 	"github.com/charmbracelet/crush/internal/session"
 	"github.com/charmbracelet/crush/internal/skills"
 	"github.com/charmbracelet/crush/internal/sshaskpass"
+	"github.com/charmbracelet/crush/internal/terminal"
 )
 
 // wrapEvent converts a raw tea.Msg (a pubsub.Event[T] from the app
@@ -30,7 +32,7 @@ import (
 // proper JSON tags. Returns nil if the event type is unrecognized.
 func wrapEvent(ev any) *pubsub.Payload {
 	switch e := ev.(type) {
-	case pubsub.Event[app.LSPEvent]:
+	case pubsub.Event[lsp.Event]:
 		return envelope(pubsub.PayloadTypeLSPEvent, pubsub.Event[proto.LSPEvent]{
 			Type: e.Type,
 			Payload: proto.LSPEvent{
@@ -159,6 +161,23 @@ func wrapEvent(ev any) *pubsub.Payload {
 				RequestID: e.Payload.RequestID,
 			},
 		})
+	case pubsub.Event[terminal.Call]:
+		return envelope(pubsub.PayloadTypeTerminalCall, pubsub.Event[proto.TerminalCall]{
+			Type: e.Type,
+			Payload: proto.TerminalCall{
+				ID:         e.Payload.ID,
+				ClientID:   e.Payload.ClientID,
+				SessionID:  e.Payload.SessionID,
+				ToolCallID: e.Payload.ToolCallID,
+				Op:         e.Payload.Op,
+				Params:     e.Payload.Params,
+			},
+		})
+	case pubsub.Event[terminal.Request]:
+		// Display requests carry an in-process session and only reach a
+		// TUI in this process; remote clients show the terminals they
+		// run themselves.
+		return nil
 	case pubsub.Event[message.Message]:
 		return envelope(pubsub.PayloadTypeMessage, pubsub.Event[proto.Message]{
 			Type:    e.Type,
@@ -183,6 +202,8 @@ func wrapEvent(ev any) *pubsub.Payload {
 			ProviderID:   e.Payload.ProviderID,
 			AWSSOCommand: e.Payload.AWSSOCommand,
 			AWSSOURL:     e.Payload.AWSSOURL,
+			Progress:     e.Payload.Progress,
+			Done:         e.Payload.Done,
 		}
 		// Carry any human-readable message across the wire; the client
 		// maps Error back into Notification.Message.
@@ -282,10 +303,29 @@ func sessionScopedEventID(ev any) (string, bool) {
 // screen (an explicitly cleared session) receive no prompts, while
 // clients that never reported a session at all (e.g. API clients
 // predating session reporting) fail open so their prompts are not
-// stranded. All other events are delivered unfiltered.
-func (c *controllerV1) deliverToClient(ctx context.Context, workspaceID, clientID string, ev any) bool {
-	sessionID, scoped := sessionScopedEventID(ev)
-	if !scoped {
+// stranded. Terminal calls go only to the client named to run them.
+// All other events are delivered unfiltered.
+func (c *controllerV1) deliverToClient(ctx context.Context, workspaceID, targetClient string, ev any) bool {
+	if clientID, ok := eventClientID(ev); ok && clientID != targetClient {
+		return false
+	}
+	sessionID, _ := sessionScopedEventID(ev)
+	return c.deliverScoped(ctx, workspaceID, targetClient, sessionID)
+}
+
+// eventClientID returns the one client an event is addressed to. A
+// terminal call runs on exactly one machine: the client it names.
+func eventClientID(ev any) (string, bool) {
+	if call, ok := ev.(pubsub.Event[terminal.Call]); ok {
+		return call.Payload.ClientID, true
+	}
+	return "", false
+}
+
+// deliverScoped is [controllerV1.deliverToClient] for an event already
+// reduced to the session it is scoped to, or "" for an unscoped event.
+func (c *controllerV1) deliverScoped(ctx context.Context, workspaceID, clientID, sessionID string) bool {
+	if sessionID == "" {
 		return true
 	}
 	current, reported := c.backend.ClientCurrentSession(workspaceID, clientID)
@@ -360,31 +400,6 @@ func sessionToProto(s session.Session) proto.Session {
 		CreatedAt:        s.CreatedAt,
 		UpdatedAt:        s.UpdatedAt,
 	}
-}
-
-func protoToSession(s proto.Session) session.Session {
-	sess := session.Session{
-		ID:               s.ID,
-		ParentSessionID:  s.ParentSessionID,
-		Title:            s.Title,
-		SummaryMessageID: s.SummaryMessageID,
-		MessageCount:     s.MessageCount,
-		PromptTokens:     s.PromptTokens,
-		CompletionTokens: s.CompletionTokens,
-		EstimatedUsage:   s.EstimatedUsage,
-		Cost:             s.Cost,
-		Channel:          s.Channel,
-		CreatedAt:        s.CreatedAt,
-		UpdatedAt:        s.UpdatedAt,
-	}
-	for _, t := range s.Todos {
-		sess.Todos = append(sess.Todos, session.Todo{
-			Content:    t.Content,
-			Status:     session.TodoStatus(t.Status),
-			ActiveForm: t.ActiveForm,
-		})
-	}
-	return sess
 }
 
 // isSessionBusy reports whether the given workspace has an in-flight
@@ -485,6 +500,7 @@ func messageToProto(m message.Message) proto.Message {
 				MIMEType:     v.MIMEType,
 				Metadata:     v.Metadata,
 				IsError:      v.IsError,
+				Outcome:      string(v.Outcome),
 				FinishedAtMs: v.FinishedAtMs,
 			})
 		case message.Finish:

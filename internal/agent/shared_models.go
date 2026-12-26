@@ -129,9 +129,6 @@ func (c *coordinator) slotModel(slot config.SelectedModelType, subAgent bool) (M
 	if !ok {
 		return Model{}, fmt.Errorf("%s %w", slot, errModelNotSelected)
 	}
-	// Fork: selection hooks may adjust what the slot runs with (see
-	// config.RegisterSelectionHook); without any the selection is as is.
-	sel = c.cfg.Config().EffectiveSelection(slot, sel)
 	return c.selectionModel(sel, subAgent)
 }
 
@@ -146,9 +143,31 @@ func (c *coordinator) mainModels() ModelSet { return c.modelSet(false) }
 
 func (c *coordinator) subAgentModels() ModelSet { return c.modelSet(true) }
 
-// smallOnlyModels serves agents that use the small model for everything.
-func (c *coordinator) smallOnlyModels() ModelSet {
-	small := c.modelSet(true).Small
+// pinnedModels returns the configured models with the ones a session has
+// pinned in their place.
+func (c *coordinator) pinnedModels(sessionID string, subAgent bool) ModelSet {
+	set := c.modelSet(subAgent)
+	c.sessionModelsMu.Lock()
+	large, hasLarge := c.sessionModels[sessionID]
+	small, hasSmall := c.sessionSmallModels[sessionID]
+	c.sessionModelsMu.Unlock()
+	if hasLarge {
+		if model, err := c.selectionModel(large, subAgent); err == nil {
+			set.Large = model
+		}
+	}
+	if hasSmall {
+		if model, err := c.selectionModel(small, true); err == nil {
+			set.Small = model
+		}
+	}
+	return set
+}
+
+// smallOnlyModels serves agents that use a session's small model for
+// everything.
+func (c *coordinator) smallOnlyModels(sessionID string) ModelSet {
+	small := c.pinnedModels(sessionID, true).Small
 	return ModelSet{Large: small, Small: small}
 }
 
@@ -242,6 +261,20 @@ func (c *coordinator) SetSessionModel(_ context.Context, sessionID string, sel c
 	c.sessionModelsMu.Lock()
 	c.setSessionModelLocked(sessionID, sel)
 	c.sessionModelsMu.Unlock()
+	return nil
+}
+
+// SetSessionSmallModel implements Coordinator. The selection must build.
+func (c *coordinator) SetSessionSmallModel(_ context.Context, sessionID string, sel config.SelectedModel) error {
+	if _, err := c.selectionModel(sel, true); err != nil {
+		return err
+	}
+	c.sessionModelsMu.Lock()
+	defer c.sessionModelsMu.Unlock()
+	if c.sessionSmallModels == nil {
+		c.sessionSmallModels = make(map[string]config.SelectedModel)
+	}
+	c.sessionSmallModels[sessionID] = sel
 	return nil
 }
 

@@ -7,9 +7,9 @@ import (
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
 	"github.com/charmbracelet/crush/internal/config"
+	"github.com/charmbracelet/crush/internal/lsp"
 	"github.com/charmbracelet/crush/internal/session"
 	"github.com/charmbracelet/crush/internal/ui/attachments"
-	"github.com/charmbracelet/crush/internal/ui/common"
 	"github.com/charmbracelet/crush/internal/ui/keyhint"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
@@ -20,12 +20,7 @@ import (
 func setKeyGlyphs(t *testing.T, on bool) {
 	t.Helper()
 	keyhint.Configure(&config.Config{Options: &config.Options{TUI: &config.TUIOptions{KeyGlyphs: &on}}})
-	prev := common.SymbolHintsEnabled()
-	common.SetSymbolHintsEnabled(false)
-	t.Cleanup(func() {
-		keyhint.Configure(nil)
-		common.SetSymbolHintsEnabled(prev)
-	})
+	t.Cleanup(func() { keyhint.Configure(nil) })
 }
 
 // labelKeyMap is a help keymap that renders exactly the given bindings.
@@ -82,7 +77,7 @@ func TestHintSurfacesFollowKeyGlyphsOption(t *testing.T) {
 			t.Run("header", func(t *testing.T) {
 				u := newPrismTestUI()
 
-				got := renderHeaderDetails(u.com, u.session, 0, false, true, 120, nil, nil, "", 0, 0, 0)
+				got := renderHeaderDetails(u.com, u.session, lsp.DiagnosticCounts{}, false, true, 120, nil, nil, "", 0, 0, 0)
 
 				require.Contains(t, ansi.Strip(got), tt.header)
 			})

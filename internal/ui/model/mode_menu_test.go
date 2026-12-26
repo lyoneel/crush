@@ -4,8 +4,10 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"image"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/crush/internal/config"
@@ -156,7 +158,7 @@ func TestModeBadgeOpensModeMenu(t *testing.T) {
 	require.True(t, u.dialog.ContainsDialog(dialog.ModeMenuID))
 	v := u.View()
 	require.Equal(t, tea.MouseModeAllMotion, v.MouseMode, "the menu follows the pointer")
-	require.Contains(t, ansi.Strip(v.Content), "▲ CODE", "the badge points at its open menu")
+	require.Contains(t, ansi.Strip(v.Content), "▲ NORMAL", "the badge points at its open menu")
 	require.Contains(t, ansi.Strip(v.Content), "1-4 pick", "the status bar shows the menu's keys")
 
 	u.Update(tea.MouseReleaseMsg(tea.Mouse{X: badge.Min.X, Y: badge.Min.Y, Button: tea.MouseLeft}))
@@ -164,7 +166,7 @@ func TestModeBadgeOpensModeMenu(t *testing.T) {
 
 	u.Update(tea.MouseClickMsg(tea.Mouse{X: badge.Min.X, Y: badge.Min.Y, Button: tea.MouseLeft}))
 	require.False(t, u.dialog.ContainsDialog(dialog.ModeMenuID), "clicking the badge again closes the menu")
-	require.Contains(t, ansi.Strip(u.View().Content), "▼ CODE")
+	require.Contains(t, ansi.Strip(u.View().Content), "▼ NORMAL")
 }
 
 // Pressing the badge, dragging onto a mode and letting go picks the mode,
@@ -327,6 +329,10 @@ func TestSetDefaultModeByShiftClick(t *testing.T) {
 	u.Update(click)
 	require.Empty(t, ws.writes, "Sysadmin waits for a second request")
 	require.Contains(t, ansi.Strip(u.View().Content), "(again to confirm)")
+	require.Equal(t, image.Pt(x, y), u.lastActivation.cell)
+	require.False(t, u.lastActivation.at.IsZero())
+	// Keep the second click within the double-click time on a slow machine.
+	u.lastActivation.at = time.Now().Add(time.Hour)
 	u.Update(click)
 	require.Empty(t, ws.writes, "a habitual double-click does not confirm it")
 	u.lastActivation = clickActivation{}

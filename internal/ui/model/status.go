@@ -135,9 +135,8 @@ func (s *Status) ModeBadgeContains(x, y int) bool {
 	return image.Pt(x, y).In(s.badgeArea)
 }
 
-// modeBadge renders the badge for the current mode. Every mode gets a
-// badge: the standard coding mode shows CODE in the success green, so
-// the indicator area never changes shape between modes.
+// modeBadge renders the badge for the current mode. The default coding mode
+// has none, unless the badge opens the mode menu.
 func (s *Status) modeBadge() string {
 	t := s.com.Styles
 	// Mirror the editor prompt precedence: planning wins over YOLO, which
@@ -149,8 +148,10 @@ func (s *Status) modeBadge() string {
 		return s.renderBadge(t.Status.ModeBadgeSysadmin)
 	case s.permMode == permission.PermissionModeYolo:
 		return s.renderBadge(t.Status.ModeBadgeYolo)
+	case s.modeMenu:
+		return s.renderBadge(t.Status.ModeBadgeNormal)
 	}
-	return s.renderBadge(t.Status.ModeBadgeNormal)
+	return ""
 }
 
 // renderBadge renders a mode badge. Where the badge opens the mode menu it
@@ -205,7 +206,7 @@ func (s *Status) Draw(scr uv.Screen, area uv.Rectangle) {
 			}
 		}
 		s.help.SetWidth(max(0, helpWidth))
-		helpView := helpStyle.Render(s.help.View(common.NewSymbolKeyMap(keyhint.Wrap(s.helpKm))))
+		helpView := helpStyle.Render(s.help.View(keyhint.Wrap(s.helpKm)))
 		if badge != "" {
 			// Indent the rows after the first so the expanded help lines up
 			// with the hints on the badge row.

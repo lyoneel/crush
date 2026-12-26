@@ -34,7 +34,8 @@ const (
 	// CodespanPadding is the padding rendered around inline code spans in
 	// markdown. It displays identically to the blank padding it replaced,
 	// but selection copies recognize it and turn it back into the original
-	// backticks (see list.HighlightContent).
+	// backticks (see list.HighlightContent). It never reaches the terminal,
+	// which gets plain spaces instead (see common.BlankCodespanPadding).
 	//
 	// It is a no-break space tagged with the text-presentation variation
 	// selector (U+FE0E): the pair is a single one-cell grapheme that
@@ -293,10 +294,9 @@ type Styles struct {
 
 	// ModelInfo (model name, provider, reasoning, token/cost summary)
 	ModelInfo struct {
-		Icon                 lipgloss.Style // Main model icon (◇)
-		SmallIcon            lipgloss.Style // Small model icon (same glyph, subdued)
+		Icon                 lipgloss.Style // Model icon (◇)
 		Name                 lipgloss.Style // Model name text
-		Provider             lipgloss.Style // "[provider]" text in the fork's stacked model display
+		Provider             lipgloss.Style // "via <provider>" text
 		ProviderFallback     lipgloss.Style // Provider on its own second line
 		Reasoning            lipgloss.Style // Reasoning effort text
 		TokenCount           lipgloss.Style // "(42K)" token count

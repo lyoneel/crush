@@ -4,9 +4,8 @@ import (
 	"context"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
-	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,6 +23,7 @@ import (
 	"github.com/charmbracelet/crush/internal/filetracker"
 	"github.com/charmbracelet/crush/internal/history"
 	"github.com/charmbracelet/crush/internal/ledger"
+	"github.com/charmbracelet/crush/internal/lock"
 	"github.com/charmbracelet/crush/internal/lsp"
 	"github.com/charmbracelet/crush/internal/message"
 	"github.com/charmbracelet/crush/internal/permission"
@@ -70,27 +70,31 @@ func hyperBuilder(model string) builderFunc {
 	}
 }
 
-// cassetteRoot is the directory the VCR cassettes were recorded under.
-// Request bodies embed it (the prompt env block, tool results) and the
-// recorded responses name files below it in tool calls, so the prompt and
-// every tool exchange must use it verbatim to match on replay.
-const cassetteRoot = "/tmp/crush-test"
+// heldWorkingDirs records the test dirs this process has locked, since a test may call testEnv more than once.
+var heldWorkingDirs sync.Map
 
-// cassetteWorkingDir is the per-test working directory the cassettes
-// recorded, always with forward slashes.
-func cassetteWorkingDir(t *testing.T) string {
-	return path.Join(cassetteRoot, filepath.ToSlash(t.Name()))
+// lockWorkingDir holds an exclusive lock on dir for the rest of t, once per process.
+func lockWorkingDir(t *testing.T, dir string) {
+	t.Helper()
+	if _, held := heldWorkingDirs.LoadOrStore(dir, struct{}{}); held {
+		return
+	}
+	require.NoError(t, os.MkdirAll(filepath.Dir(dir), 0o755))
+	release, err := lock.File(t.Context(), dir+".lock")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		release()
+		heldWorkingDirs.Delete(dir)
+	})
 }
 
 func testEnv(t *testing.T) fakeEnv {
-	// Each run works in its own temporary directory, so concurrent test
-	// runs never share or delete each other's files. Tools see the real
-	// directory; pinCassettePaths maps it to cassetteWorkingDir in what
-	// the model sees, which keeps the recorded cassettes valid. Symlinks
-	// are resolved because tools report resolved paths (macOS /var).
-	tmp, err := os.MkdirTemp("", "crush-test-")
-	require.NoError(t, err)
-	workingDir, err := filepath.EvalSymlinks(tmp)
+	// The path is fixed because recorded cassettes embed it, so lock it against another test process using the same one.
+	workingDir := filepath.Join("/tmp/crush-test/", t.Name())
+	lockWorkingDir(t, workingDir)
+	os.RemoveAll(workingDir)
+
+	err := os.MkdirAll(workingDir, 0o755)
 	require.NoError(t, err)
 
 	conn, err := db.Connect(t.Context(), t.TempDir())
@@ -111,7 +115,7 @@ func testEnv(t *testing.T) fakeEnv {
 
 	t.Cleanup(func() {
 		conn.Close()
-		os.RemoveAll(tmp)
+		os.RemoveAll(workingDir)
 	})
 
 	return fakeEnv{
@@ -172,7 +176,7 @@ func testSessionAgentWithNotifier(
 	return agent
 }
 
-func coderAgent(t *testing.T, r *vcr.Recorder, env fakeEnv, large, small fantasy.LanguageModel) (SessionAgent, error) {
+func coderAgent(r *vcr.Recorder, env fakeEnv, large, small fantasy.LanguageModel) (SessionAgent, error) {
 	fixedTime := func() time.Time {
 		t, _ := time.Parse("1/2/2006", "1/1/2025")
 		return t
@@ -184,7 +188,7 @@ func coderAgent(t *testing.T, r *vcr.Recorder, env fakeEnv, large, small fantasy
 	prompt, err := loadPrompt(cfg, "coder",
 		prompt.WithTimeFunc(fixedTime),
 		prompt.WithPlatform("linux"),
-		prompt.WithWorkingDir(cassetteWorkingDir(t)),
+		prompt.WithWorkingDir(filepath.ToSlash(env.workingDir)),
 	)
 	if err != nil {
 		return nil, err
@@ -219,7 +223,7 @@ func coderAgent(t *testing.T, r *vcr.Recorder, env fakeEnv, large, small fantasy
 	}
 
 	allTools := []fantasy.AgentTool{
-		tools.NewBashTool(env.permissions, env.workingDir, cfg.Config().Options.DataDirectory, cfg.Config().Options.Attribution, modelName, cfg.Config().Options.GetMaxBackgroundJobs(), cfg.Config().Options.GetCoreutils(), cfg.Config().Permissions, tools.BackgroundJobs{}, nil, os.Environ, false),
+		tools.NewBashTool(env.permissions, env.workingDir, cfg.Config().Options.DataDirectory, cfg.Config().Options.Attribution, modelName, cfg.Config().Options.GetMaxBackgroundJobs(), cfg.Config().Options.GetCoreutils(), cfg.Config().Permissions, tools.BackgroundJobs{}, nil, os.Environ, nil, false),
 		tools.NewEditTool(nil, env.permissions, env.history, *env.filetracker, env.workingDir),
 		tools.NewFetchTool(env.permissions, env.workingDir, r.GetDefaultClient()),
 		tools.NewGlobTool(env.permissions, env.workingDir, cfg.Config().Tools.Glob),
@@ -230,36 +234,7 @@ func coderAgent(t *testing.T, r *vcr.Recorder, env fakeEnv, large, small fantasy
 		tools.NewWriteTool(nil, env.permissions, env.history, *env.filetracker, env.workingDir),
 	}
 
-	return testSessionAgent(env, large, small, systemPrompt, pinCassettePaths(t, env.workingDir, allTools)...), nil
-}
-
-// pinCassettePaths wraps tools so the model only ever sees the cassette
-// working directory: tool input naming it is rewritten to the real
-// directory before the tool runs, and the real directory in tool output
-// is rewritten back. The rewrite happens on the assembled tool call, not
-// on the streamed response, where a path can span several chunks.
-func pinCassettePaths(t *testing.T, realDir string, list []fantasy.AgentTool) []fantasy.AgentTool {
-	pinned := cassetteWorkingDir(t)
-	out := make([]fantasy.AgentTool, len(list))
-	for i, tool := range list {
-		out[i] = pinnedPathTool{AgentTool: tool, pinned: pinned, real: realDir}
-	}
-	return out
-}
-
-type pinnedPathTool struct {
-	fantasy.AgentTool
-	pinned string
-	real   string
-}
-
-func (p pinnedPathTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
-	// Forward slashes keep the JSON input valid on Windows too.
-	call.Input = strings.ReplaceAll(call.Input, p.pinned, filepath.ToSlash(p.real))
-	resp, err := p.AgentTool.Run(ctx, call)
-	resp.Content = strings.ReplaceAll(resp.Content, p.real, p.pinned)
-	resp.Content = strings.ReplaceAll(resp.Content, filepath.ToSlash(p.real), p.pinned)
-	return resp, err
+	return testSessionAgent(env, large, small, systemPrompt, allTools...), nil
 }
 
 // createSimpleGoProject creates a simple Go project structure in the given directory.

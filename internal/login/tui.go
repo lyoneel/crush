@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/charmbracelet/crush/internal/ui/common"
 	"strings"
 	"time"
 
@@ -402,7 +401,7 @@ func (m authModel) content() string {
 	}
 
 	b.WriteString("\n\n  ")
-	b.WriteString(m.help.View(common.NewSymbolKeyMap(keyhint.Wrap(m.keymap))))
+	b.WriteString(m.help.View(keyhint.Wrap(m.keymap)))
 	b.WriteString("\n")
 	b.WriteString(trailingSpace)
 	return b.String()
